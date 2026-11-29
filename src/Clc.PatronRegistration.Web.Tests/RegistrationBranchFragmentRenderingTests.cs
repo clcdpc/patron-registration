@@ -10,6 +10,7 @@ using Clc.PatronRegistration.Web.Models;
 using Clc.PatronRegistration.Web.Settings;
 using Clc.Polaris.Api;
 using Clc.Polaris.Api.Models;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -221,6 +222,7 @@ public sealed class RegistrationBranchFragmentRenderingTests
                 .Returns(new RegistrationScopeResolution(true, selectedSettings.Object));
 
             var services = new ServiceCollection();
+            services.AddSingleton(Mock.Of<IWebHostEnvironment>());
             services.AddLogging();
             services.AddControllersWithViews()
                 .AddApplicationPart(typeof(RegistrationController).Assembly);
