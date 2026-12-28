@@ -1,5 +1,7 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Dialog, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { type AddressInfo } from 'node:net';
 import path from 'node:path';
 
 const repositoryRoot = path.resolve(__dirname, '..', '..', '..');
@@ -8,14 +10,25 @@ const siteCssPath = path.join(repositoryRoot, 'src', 'Clc.PatronRegistration.Web
 const settingsCssPath = path.join(repositoryRoot, 'src', 'Clc.PatronRegistration.Web', 'wwwroot', 'css', 'settings.css');
 const settingsScriptPath = path.join(repositoryRoot, 'src', 'Clc.PatronRegistration.Web', 'wwwroot', 'js', 'settings.js');
 
-async function loadSettingsFixture(page: Page) {
-    const markup = readFileSync(fixturePath, 'utf8')
-        .replace(/\s*<link rel="stylesheet"[^>]+>\s*/g, '')
-        .replace(/\s*<script src="[^"]*settings\.js[^"]*"><\/script>\s*/g, '');
-    await page.setContent(markup, { waitUntil: 'domcontentloaded' });
-    await page.addStyleTag({ path: siteCssPath });
-    await page.addStyleTag({ path: settingsCssPath });
-    await page.addScriptTag({ path: settingsScriptPath });
+const fixtureUrl = 'http://fixture.test/settings';
+const markup = readFileSync(fixturePath, 'utf8');
+
+async function unexpectedDialog(dialog: Dialog) {
+    expect.soft(dialog.type(), 'Unexpected native dialog').toBe('none');
+    await dialog.dismiss();
+}
+
+async function expectUnsavedWarning(page: Page, count = 1) {
+    page.off('dialog', unexpectedDialog);
+    const warning = page.waitForEvent('dialog', { timeout: 5000 });
+    const navigation = page.evaluate(() => { location.href = '/leave'; });
+    const dialog = await warning;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+    await navigation;
+    page.on('dialog', unexpectedDialog);
+    await expect(page).toHaveURL(fixtureUrl);
+    await expect(dirtyRows(page)).toHaveCount(count);
 }
 
 const rowFor = (page: Page, key: string) => page.locator(`[data-setting-key="${key}"]`);
@@ -36,7 +49,13 @@ async function discardChanges(page: Page, count: number) {
 
 test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await loadSettingsFixture(page);
+    page.on('dialog', unexpectedDialog);
+    await page.route('**/*', route => route.fulfill({ status: 204 }));
+    await page.route('**/site.css?*', route => route.fulfill({ path: siteCssPath }));
+    await page.route('**/settings.css?*', route => route.fulfill({ path: settingsCssPath }));
+    await page.route('**/settings.js?*', route => route.fulfill({ path: settingsScriptPath }));
+    await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: markup }));
+    await page.goto(fixtureUrl);
 });
 
 test('loaded rows use one readable value surface and explicit actions', async ({ page }) => {
@@ -376,6 +395,46 @@ test('image Change and Revert retain upload validation while previewing the inhe
     await expect(row.locator('[data-idle-image-file]')).toHaveText('library-header.png');
 });
 
+for (const [asset, expected] of [
+    ['present', 'Use inherited image from Main Library'],
+    ['missing', 'Use inherited image from Main Library (image currently missing)'],
+    ['unconfigured', 'No configured image']
+]) {
+    test(`Review and Save live describe the inherited image when ${asset}`, async ({ page }) => {
+        const posts = await capturePosts(page);
+        const row = rowFor(page, 'custom_header_image');
+        await row.evaluate((row, asset) => {
+            const configured = asset !== 'unconfigured';
+            Object.assign(row.dataset, {
+                hasInherited: String(configured),
+                inheritedSummary: configured ? 'Uploaded image' : '',
+                inheritedSource: configured ? 'Main Library' : '',
+                inheritedValue: configured ? '10' : '',
+                imageInheritedMissing: String(asset === 'missing'),
+                imageInheritedFileName: asset === 'present' ? 'library-header.png' : '',
+                imageInheritedPreviewUrl: asset === 'present' ? '/settings/assets/10' : ''
+            });
+        }, asset);
+        await revertButton(row).click();
+        await page.locator('[data-revert-affirm]').click();
+        const proposed = page.locator('#save-confirm tbody .review-pending-column');
+        await page.locator('[data-review-pending]').press('Enter');
+        await expect(proposed).toHaveText(expected);
+        await expect(page.locator('#cancel-save')).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('[data-review-pending]')).toBeFocused();
+        await page.locator(liveSave).press('Enter');
+        await expect(proposed).toHaveText(expected);
+        await expect(page.locator('#confirm-save')).toBeFocused();
+        expect(posts).toEqual([]);
+        await page.keyboard.press('Enter');
+        await expect.poll(() => posts).toEqual([post('/settings/direct-save', {
+            ...settingsFields, 'Changes.Index': 'setting-27', 'Changes[setting-27].Key': 'custom_header_image',
+            'Changes[setting-27].Operation': 'RemoveOverride', 'Changes[setting-27].Value': ''
+        })]);
+    });
+}
+
 test('page-level Discard restores idle rendered output after edits and a confirmed revert', async ({ page }) => {
     const html = rowFor(page, 'custom_form_footer_html');
     const custom = rowFor(page, 'custom_heading');
@@ -599,12 +658,13 @@ function post(path: string, fields: Record<string, string>) {
 
 async function capturePosts(page: Page) {
     const posts: ReturnType<typeof post>[] = [];
-    await page.route('http://fixture.test/**', async route => {
+    const origin = new URL(page.url()).origin;
+    await page.route('**/*', async route => {
         const request = route.request();
         if (request.method() === 'POST') {
-            posts.push({ path: new URL(request.url()).pathname, fields: [...new URLSearchParams(request.postData()!)].sort() });
+            posts.push({ path: request.url().replace(origin, ''), fields: [...new URLSearchParams(request.postData()!)].sort() });
         }
-        await route.fulfill({ status: 204 });
+        await route.fallback();
     });
     return posts;
 }
@@ -627,6 +687,7 @@ test('first draft click posts once, then live saves each require their own confi
     await page.locator(draftSave).click();
     const draft = post('/settings/drafts/changes', labelFields);
     await expect.poll(() => posts).toEqual([draft]);
+    await expectUnsavedWarning(page);
 
     const dialog = page.locator('#save-confirm');
     await page.locator(liveSave).click();
@@ -634,15 +695,36 @@ test('first draft click posts once, then live saves each require their own confi
     await expect(dialog.locator('tbody .review-pending-column')).toHaveText('Given name');
     await page.keyboard.press('Escape');
     await expect(page.locator(liveSave)).toBeFocused();
+    await expectUnsavedWarning(page);
     await page.locator(liveSave).press('Enter');
     await expect(page.locator('#confirm-save')).toBeFocused();
     expect(posts).toEqual([draft]);
     await page.locator('#confirm-save').click();
     const live = post('/settings/direct-save', labelFields);
     await expect.poll(() => posts).toEqual([draft, live]);
+    await expectUnsavedWarning(page);
     await page.locator(liveSave).click();
     await expect(dialog).toBeVisible();
     expect(posts).toEqual([draft, live]);
+});
+
+test('an aborted draft POST keeps both mutations and restores the unload warning', async ({ page }) => {
+    await page.route('**/settings/drafts/changes', route => route.abort('aborted'));
+    const posts = await capturePosts(page);
+    await revertButton(rowFor(page, 'dl_format')).click();
+    await page.locator('[data-revert-affirm]').click();
+    await applyLabel(page);
+    const failed = page.waitForEvent('requestfailed', request => request.method() === 'POST');
+    await page.locator(draftSave).click();
+    await failed;
+    const fields = [
+        ...Object.entries(labelFields), ['Changes.Index', 'setting-25'], ['Changes[setting-25].Key', 'dl_format'],
+        ['Changes[setting-25].Operation', 'RemoveOverride'], ['Changes[setting-25].Value', '']
+    ].sort();
+    await expectUnsavedWarning(page, 2);
+    expect(posts).toEqual([{ path: '/settings/drafts/changes', fields }]);
+    await page.locator('[data-review-pending]').click();
+    await expect(page.locator('#save-confirm tbody .review-pending-column')).toHaveText(['Use Magnetic stripe from Main Library', 'Given name']);
 });
 
 test('cancelled submissions grant no approval for a later live save', async ({ page }) => {
@@ -654,12 +736,87 @@ test('cancelled submissions grant no approval for a later live save', async ({ p
         event.stopImmediatePropagation();
     }, { capture: true, once: true }));
     await page.locator('#confirm-save').click();
+    await expectUnsavedWarning(page);
     await page.locator(liveSave).click();
     await expect(page.locator('#confirm-save')).toBeVisible();
     expect(posts).toEqual([]);
     await page.locator('#confirm-save').click();
     await expect.poll(() => posts).toEqual([post('/settings/direct-save', labelFields)]);
 });
+
+test('a cancelled draft POST and a validation-blocked live save keep navigation guarded', async ({ page }) => {
+    const posts = await capturePosts(page);
+    await applyLabel(page);
+    await page.evaluate(() => document.addEventListener('submit', event => event.preventDefault(), { once: true }));
+    await page.locator(draftSave).click();
+    await expectUnsavedWarning(page);
+    await page.locator(liveSave).click();
+    await page.locator('#settings-form').evaluate(form => {
+        const input = document.createElement('input');
+        input.required = true;
+        form.append(input);
+    });
+    await page.locator('#confirm-save').press('Enter');
+    const blocker = page.locator('#settings-form :required');
+    await expect(blocker).toBeFocused();
+    await expectUnsavedWarning(page);
+    await blocker.fill('valid');
+    await page.locator(liveSave).click();
+    await expect(page.locator('#confirm-save')).toBeFocused();
+    expect(posts).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => posts).toEqual([post('/settings/direct-save', labelFields)]);
+});
+
+for (const [save, destination, key, token, value] of [
+    [draftSave, '/settings/drafts/changes', 'label.NameFirst', 'setting-28', '<invalid>'],
+    [liveSave, '/settings/direct-save', 'welcome_email_from_address', 'setting-15', 'staff..test@example.test']
+]) {
+    test(`validation redirect from ${destination} reveals and focuses the rejected setting`, async ({ page }) => {
+        const redirect = '/settings?organizationId=12&formCode=registration';
+        const start = markup.indexOf('data-setting-key="' + key + '"');
+        const header = markup.indexOf('<div class="setting-value-header">', start);
+        const error = '<p id="validation-error" class="setting-validation-error" role="alert">Invalid setting value.</p>';
+        const body = markup.slice(0, header) + error + markup.slice(header).replace('class="setting-change"', 'class="setting-change" aria-describedby="validation-error"');
+        // Playwright routes do not intercept the follow-up GET in a redirect chain.
+        const server = createServer((request, response) => {
+            if (request.method === 'POST') return response.writeHead(302, { Location: redirect }).end();
+            const html = request.url === redirect ? body : markup;
+            response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html.replace('http://fixture.test/', '/'));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+        page.on('close', () => server.close());
+        await page.route(origin + '/settings', route => route.continue());
+        await page.route(origin + destination, route => route.continue());
+        await page.route(origin + redirect, route => route.continue());
+        await page.goto(origin + '/settings');
+        const posts = await capturePosts(page);
+        const row = rowFor(page, key);
+        await changeButton(row).click();
+        await row.locator('input.setting-value').fill(value);
+        await applyButton(row).click();
+        const filter = page.locator('#setting-status-filter');
+        const search = page.locator('#setting-search');
+        if (save === draftSave) await filter.selectOption('unsaved');
+        await search.fill(save === draftSave ? 'first name' : 'reset seconds');
+        await page.locator(save).click();
+        if (save === liveSave) await page.locator('#confirm-save').click();
+        await expect(page).toHaveURL(origin + redirect);
+        await expect(filter).toHaveValue('all');
+        await expect(search).toHaveValue(save === draftSave ? 'first name' : '');
+        await expect(row.locator('[role=alert]')).toBeInViewport();
+        await expect(changeButton(row)).toBeFocused();
+        await expect(changeButton(row)).toHaveAccessibleDescription('Invalid setting value.');
+        await expect(dirtyRows(page)).toHaveCount(0);
+        await page.keyboard.press('Enter');
+        await expect(row.locator('input.setting-value')).toBeFocused();
+        expect(posts).toEqual([post(destination, {
+            ...settingsFields, 'Changes.Index': token, [`Changes[${token}].Key`]: key,
+            [`Changes[${token}].Operation`]: 'Upsert', [`Changes[${token}].Value`]: value
+        })]);
+    });
+}
 
 test('Enter stays in temporary editors, while explicit draft removal submits only the chosen key', async ({ page }) => {
     const posts = await capturePosts(page);
@@ -747,7 +904,16 @@ test('replacing a safe link requires separate live confirmation after discarding
     await replace.click();
     await page.locator('[data-confirm-live-preview]').click();
     await expect.poll(() => posts).toEqual([post('/settings/preview-links/5/live-submission', {
-        __RequestVerificationToken: 'fixture', allowLiveSubmission: 'True'
+        __RequestVerificationToken: 'fixture', allowLiveSubmission: 'true'
+    })]);
+});
+
+test('replacing a live link posts false without a live confirmation', async ({ page }) => {
+    const posts = await capturePosts(page);
+    await page.getByRole('button', { name: 'Replace with safe link' }).press('Enter');
+    await expect(page.locator('#live-preview-confirm')).toBeHidden();
+    await expect.poll(() => posts).toEqual([post('/settings/preview-links/6/live-submission', {
+        __RequestVerificationToken: 'fixture', allowLiveSubmission: 'false'
     })]);
 });
 
@@ -757,7 +923,7 @@ test('invalid temporary controls fail Apply but cannot block or enter unrelated 
     const label = rowFor(page, 'label.NameFirst');
     await changeButton(label).click();
     await label.locator('input.setting-value').fill('Unapplied replacement');
-    const email = rowFor(page, 'welcome_email_address');
+    const email = rowFor(page, 'welcome_email_from_address');
     await changeButton(email).click();
     await email.locator('input[type=email]').fill('invalid');
     await applyButton(email).click();
@@ -797,6 +963,26 @@ test('scanner format matches catalog options case-insensitively and preserves un
         ...settingsFields, 'Changes.Index': 'setting-25', 'Changes[setting-25].Key': 'dl_format',
         'Changes[setting-25].Operation': 'Upsert', 'Changes[setting-25].Value': 'Magstripe'
     })]);
+});
+
+test('returning to the loaded scanner option across Applies drops it from the POST', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const row = rowFor(page, 'dl_format');
+    await changeButton(row).click();
+    await row.locator('select').selectOption('magstripe');
+    await applyButton(row).click();
+    await expect(dirtyRows(page)).toHaveCount(1);
+    await changeButton(row).press('Enter');
+    await expect(row.locator('select')).toBeFocused();
+    await row.locator('select').selectOption('barcode');
+    await applyButton(row).press('Enter');
+    await expect(changeButton(row)).toBeFocused();
+    await expect(dirtyRows(page)).toHaveCount(0);
+    await expect(row.locator('.setting-value-binding')).toHaveValue('BARCODE');
+    await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    await applyLabel(page);
+    await page.locator(draftSave).click();
+    await expect.poll(() => posts).toEqual([post('/settings/drafts/changes', labelFields)]);
 });
 
 test('unsaved filter restores visible focus when Apply or Revert removes the row', async ({ page }) => {

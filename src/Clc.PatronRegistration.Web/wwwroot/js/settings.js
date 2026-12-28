@@ -164,6 +164,8 @@
         if (booleans.length) return booleans.find((control) => control.checked)?.dataset?.value || booleans.find((control) => control.checked)?.value || "false";
         const value = valueControls(row)[0]?.value ?? "";
         if (row.dataset.valueType === "enumeration") {
+            const baseline = baselineState(row);
+            if (baseline.mode === "customize" && value.toLowerCase() === baseline.value.toLowerCase()) return baseline.value;
             const applied = ensureEditorState(row).value;
             if (value.toLowerCase() === applied.toLowerCase()) return applied;
         }
@@ -981,8 +983,13 @@
 
     function reviewProposedSummary(row, { value, operation, fileName }) {
         if (operation === "RemoveOverride") {
+            const source = row.dataset.inheritedSource || "the inherited scope";
+            if (row.dataset.valueType === "image") {
+                if (row.dataset.hasInherited !== "true") return "No configured image";
+                const warning = row.dataset.imageInheritedMissing === "true" ? " (image currently missing)" : "";
+                return `Use inherited image from ${source}${warning}`;
+            }
             if (row?.dataset?.hasInherited === "true") {
-                const source = row.dataset.inheritedSource || "the inherited scope";
                 const inherited = row.dataset.sensitive === "true" ? "" : row.dataset.inheritedSummary;
                 return inherited ? `Use ${inherited} from ${source}` : `Use inherited value from ${source}`;
             }
@@ -1176,10 +1183,17 @@
         const state = readUiState();
         if (search && typeof state.search === "string") search.value = state.search;
         if (statusFilter && typeof state.status === "string" && [...statusFilter.options].some((option) => option.value === state.status)) statusFilter.value = state.status;
+
+        const errorRow = document.querySelector(".setting-validation-error")?.closest(".setting-row");
+        if (errorRow) {
+            if (search && !errorRow.dataset.search.includes(search.value.trim().toLowerCase())) search.value = "";
+            if (statusFilter && !rowMatchesStatus(errorRow, statusFilter.value)) statusFilter.value = "all";
+            persistFilterState();
+        }
         applyFilters();
         const restoredRows = restoreOpenSettingRows(state.openSettingKeys);
-        restoreLastOpenedSetting(state.lastOpenedSettingKey, restoredRows);
-        return state;
+        if (errorRow) errorRow.querySelector(".setting-change").focus();
+        else restoreLastOpenedSetting(state.lastOpenedSettingKey, restoredRows);
     }
 
     search?.addEventListener("input", () => { persistFilterState(); applyFilters(); });
@@ -1309,9 +1323,8 @@
             return;
         }
         if (submitter?.dataset?.submitKind === "draft" || confirmed) {
-            // Suppress the unload warning only for this native save, even if the page stays open.
-            saveEvent = event;
-            setTimeout(() => { saveEvent = null; }, 0);
+            // Chromium can start native navigation after a timer has already fired.
+            if (event.isTrusted) saveEvent = event;
             return;
         }
 
@@ -1400,7 +1413,13 @@
         showModal(unsavedDialog, '[data-dialog-cancel]');
     });
     window.addEventListener?.("beforeunload", (event) => {
-        if ((!saveEvent || saveEvent.defaultPrevented) && (browserWorkRows().size || hasImageUpload())) { event.preventDefault(); event.returnValue = ""; }
+        // Consume the exemption even if the response leaves this document open (e.g. 204).
+        const saving = saveEvent && !saveEvent.defaultPrevented;
+        saveEvent = null;
+        if (!saving && (browserWorkRows().size || hasImageUpload())) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
     });
 
     async function copyPreviewUrl(clipboard, value, status) {
