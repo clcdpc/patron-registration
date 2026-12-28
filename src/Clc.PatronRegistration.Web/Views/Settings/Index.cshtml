@@ -183,8 +183,13 @@
               }
               @if (actions.Replace)
               {
+                var replacementLive = link.AllowLiveSubmission ? "false" : "true";
                 <div class="preview-link-actions" role="group" aria-label="Actions for preview link @link.PreviewLinkId">
-                  <form asp-action="ReplacePreviewLinkMode" asp-route-previewLinkId="@link.PreviewLinkId" method="post" data-requires-live-confirm="@(!link.AllowLiveSubmission)" data-guard-action>@Html.AntiForgeryToken()<input type="hidden" name="allowLiveSubmission" value="@(!link.AllowLiveSubmission)"/><button type="submit">Replace with @(link.AllowLiveSubmission ? "safe" : "live") link</button></form>
+                  <form asp-action="ReplacePreviewLinkMode" asp-route-previewLinkId="@link.PreviewLinkId" method="post" data-requires-live-confirm="@replacementLive" data-guard-action>
+                      @Html.AntiForgeryToken()
+                      <input type="hidden" name="allowLiveSubmission" value="@replacementLive" />
+                      <button type="submit">Replace with @(link.AllowLiveSubmission ? "safe" : "live") link</button>
+                  </form>
                   <form asp-action="RevokePreviewLink" asp-route-previewLinkId="@link.PreviewLinkId" method="post" data-guard-action>@Html.AntiForgeryToken()<button type="submit">Revoke preview link</button></form>
                 </div>
               }

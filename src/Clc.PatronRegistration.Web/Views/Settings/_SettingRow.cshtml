@@ -225,7 +225,7 @@
                             <select id="@inputId" class="setting-value" aria-describedby="@validationErrorId" disabled>
                                 @foreach (var allowedValue in definition.AllowedValues ?? [])
                                 {
-                                    <option value="@allowedValue" selected="@(editorValue ?? string.Empty).Equals(allowedValue, StringComparison.OrdinalIgnoreCase)">@Clc.PatronRegistration.Web.Models.SettingValuePresentation.FriendlyValue(definition, allowedValue)</option>
+                                    <option value="@allowedValue" selected="@string.Equals(editorValue, allowedValue, StringComparison.OrdinalIgnoreCase)">@Clc.PatronRegistration.Web.Models.SettingValuePresentation.FriendlyValue(definition, allowedValue)</option>
                                 }
                             </select>
                         }

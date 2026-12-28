@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Reflection;
 using System.Diagnostics;
 using Clc.Melissa;
@@ -16,12 +17,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Binders;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace Clc.PatronRegistration.Tests;
@@ -153,6 +157,66 @@ public sealed class RegistrationBranchFragmentRenderingTests
         }
     }
 
+    [DataTestMethod]
+    [DataRow("BARCODE", "barcode")]
+    [DataRow("MagStripe", "magstripe")]
+    public async Task SettingRow_SelectsOnlyTheLoadedScannerFormat(string loaded, string expected)
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var definition = new SettingCatalog().All.Single(setting => setting.Key == "dl_format");
+        var resolution = new ResolvedSetting(definition.Key, loaded, 3, "Branch", string.Empty, true, loaded, false);
+        var markup = await fixture.RenderSettingRowAsync(new SettingRowViewModel("scanner", definition, resolution, null, null, null));
+
+        var selected = Regex.Matches(markup, @"<option value=""([^""]+)"" selected[^>]*>");
+        Assert.AreEqual(expected, selected.Single().Groups[1].Value);
+    }
+
+    [DataTestMethod]
+    [DataRow("label.NameFirst", "_BatchSettingRow")]
+    [DataRow("welcome_email_from_address", "_SettingRow")]
+    public async Task SettingRow_DescribesChangeButtonWithTheRedirectedError(string key, string view)
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var definition = new SettingCatalog().All.Single(setting => setting.Key == key);
+        var resolution = new ResolvedSetting(key, null, null, "", "", false, null, false);
+        var row = new SettingRowViewModel("rejected", definition, resolution, null, null, null);
+        var markup = await fixture.RenderSettingsAsync(view, row, key);
+
+        StringAssert.Contains(markup, "id=\"rejected-validation-error\" class=\"setting-validation-error\" role=\"alert\">Invalid setting value.</p>");
+        StringAssert.Matches(markup, new Regex(@"<button [^>]*class=""setting-change[^""]*""[^>]*aria-describedby=""rejected-validation-error"""));
+    }
+
+    [DataTestMethod]
+    [DataRow(false, "live", true)]
+    [DataRow(true, "safe", false)]
+    public async Task SettingsIndex_BindsTheReplacementModeShownOnTheButton(bool current, string label, bool expected)
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var model = new SettingsIndexViewModel
+        {
+            OrganizationId = 12,
+            ActiveDraft = new SettingDraft(7, 12, "", 9, DraftStatus.Active, []),
+            PreviewBranches = [new ScopeOption(21, "Branch")],
+            PreviewLinks = [new PreviewLinkRecord(5, 7, [], current, null, DateTime.UtcNow.AddHours(1), 12, "", "Active", 21)]
+        };
+        var markup = await fixture.RenderSettingsAsync("Index", model);
+        StringAssert.Contains(markup, $"Replace with {label} link");
+        StringAssert.Contains(markup, $"data-requires-live-confirm=\"{expected.ToString().ToLowerInvariant()}\"");
+        var value = Regex.Match(markup, @"name=""allowLiveSubmission"" value=""([^""]+)""");
+        Assert.IsTrue(value.Success, "The replacement form needs an explicit Boolean value.");
+
+        const string name = "allowLiveSubmission";
+        var form = new FormCollection(new() { [name] = value.Groups[1].Value });
+        var values = new FormValueProvider(BindingSource.Form, form, System.Globalization.CultureInfo.InvariantCulture);
+        var metadata = new EmptyModelMetadataProvider().GetMetadataForType(typeof(bool));
+        var context = DefaultModelBindingContext.CreateBindingContext(fixture.Controller.ControllerContext, values, metadata, null, name);
+        var binder = new SimpleTypeModelBinder(typeof(bool), NullLoggerFactory.Instance);
+        await binder.BindModelAsync(context);
+        Assert.AreEqual(0, context.ModelState.ErrorCount);
+        Assert.IsTrue(context.Result.IsModelSet);
+        Assert.AreEqual(expected, context.Result.Model);
+    }
+
     private static void AssertLayoutFree(string markup)
     {
         Assert.IsFalse(markup.Contains("<!DOCTYPE", StringComparison.OrdinalIgnoreCase));
@@ -222,7 +286,7 @@ public sealed class RegistrationBranchFragmentRenderingTests
                 .Returns(new RegistrationScopeResolution(true, selectedSettings.Object));
 
             var services = new ServiceCollection();
-            services.AddSingleton(Mock.Of<IWebHostEnvironment>());
+            services.AddSingleton(Mock.Of<IWebHostEnvironment>(environment => environment.WebRootFileProvider == new NullFileProvider()));
             services.AddLogging();
             services.AddControllersWithViews()
                 .AddApplicationPart(typeof(RegistrationController).Assembly);
@@ -315,18 +379,22 @@ public sealed class RegistrationBranchFragmentRenderingTests
             return Encoding.UTF8.GetString(output.ToArray());
         }
 
-        public async Task<string> RenderSettingRowAsync(SettingRowViewModel model)
+        public Task<string> RenderSettingRowAsync(SettingRowViewModel model) => RenderSettingsAsync("_SettingRow", model);
+
+        public async Task<string> RenderSettingsAsync<T>(string view, T model, string errorKey = "")
         {
             var actionContext = Controller.ControllerContext;
             var viewEngine = provider.GetRequiredService<IRazorViewEngine>();
-            var viewLookup = viewEngine.GetView(null, "~/Views/Settings/_SettingRow.cshtml", isMainPage: false);
+            var viewLookup = viewEngine.GetView(null, $"~/Views/Settings/{view}.cshtml", isMainPage: false);
             Assert.IsTrue(viewLookup.Success,
                 $"Could not find view: {string.Join(" | ", viewLookup.SearchedLocations ?? [])}");
 
-            var viewData = new ViewDataDictionary<SettingRowViewModel>(
+            var viewData = new ViewDataDictionary<T>(
                 provider.GetRequiredService<IModelMetadataProvider>(), actionContext.ModelState)
             {
-                Model = model
+                Model = model,
+                ["SettingsErrorKey"] = errorKey,
+                ["SettingsError"] = errorKey.Length == 0 ? null : "Invalid setting value."
             };
             var tempData = new TempDataDictionary(
                 actionContext.HttpContext,

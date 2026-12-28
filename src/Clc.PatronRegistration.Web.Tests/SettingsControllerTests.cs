@@ -564,27 +564,34 @@ public class SettingsControllerTests
         Assert.IsNull(branding.Current);
     }
 
-    [TestMethod]
-    public void DirectAndDraftSave_RejectTheSameMarkupLabel()
+    [DataTestMethod]
+    [DataRow("label.NameFirst", "<img src=x onerror=alert(1)>")]
+    [DataRow("welcome_email_from_address", "staff..test@example.test")]
+    public void DirectAndDraftSave_IdentifyRejectedSettingOnRedirectWithoutSaving(string key, string invalid)
     {
-        const string maliciousLabel = "<img src=x onerror=alert(1)>";
         var repository = new Mock<ISettingsAdministrationRepository>();
-        repository.Setup(service => service.GetDraft(24)).Returns(NonSensitiveDraft());
         var controller = CreateController(repository, LibraryAuthorization());
         var direct = new SaveSettingsRequest
         {
             OrganizationId = 3,
-            Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = maliciousLabel }]
+            Changes = [new SettingMutationInput { Key = key, Value = invalid }]
         };
         var draft = new SaveToSharedDraftRequest
         {
             OrganizationId = 3,
-            Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = maliciousLabel }]
+            Changes = [new SettingMutationInput { Key = key, Value = invalid }]
         };
 
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.DirectSave(direct));
+        Assert.AreEqual(key, controller.TempData["SettingsErrorKey"]);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(controller.TempData["SettingsError"] as string));
+
         controller.ModelState.Clear();
+        controller.TempData.Clear();
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.SaveToSharedDraft(draft));
+        Assert.AreEqual(key, controller.TempData["SettingsErrorKey"]);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(controller.TempData["SettingsError"] as string));
+
         repository.Verify(service => service.DirectSave(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
             It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
