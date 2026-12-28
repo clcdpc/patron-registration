@@ -1264,11 +1264,12 @@
     }
 
     function discardPendingChanges(settingsForm = editor) {
-        const rows = [...new Set([
-            ...browserWorkRows(settingsForm),
+        const work = browserWorkRows(settingsForm);
+        // Also close untouched editors without counting them as changes.
+        const rows = new Set([
+            ...work,
             ...(settingsForm?.querySelectorAll?.('.setting-row[data-editing="true"]') || [])
-        ])];
-        const dirtyCountBeforeDiscard = rows.filter((row) => row.dataset?.dirty === "true").length;
+        ]);
         const failures = [];
         rows.forEach((row) => {
             try {
@@ -1280,21 +1281,23 @@
         });
         updatePendingActions(settingsForm);
         syncBlockingStatus(settingsForm);
-        const remainingDirtyRows = [...browserWorkRows(settingsForm)];
-        const result = { discardedCount: dirtyCountBeforeDiscard, failures, remainingDirtyRows };
-        return result;
+        const remaining = browserWorkRows(settingsForm);
+        for (const { row } of failures) {
+            if (work.has(row)) remaining.add(row);
+        }
+        return { discardedCount: work.size - remaining.size, failures, remainingDirtyRows: [...remaining] };
     }
 
     function announceDiscardResult(result) {
         if (!statusRegion) return;
         const remaining = result.remainingDirtyRows;
-        if (!remaining.length) {
-            statusRegion.textContent = `Discarded ${result.discardedCount} browser ${result.discardedCount === 1 ? "change" : "changes"}.`;
-        } else {
+        let message = `Discarded ${result.discardedCount} browser ${result.discardedCount === 1 ? "change" : "changes"}.`;
+        if (remaining.length) {
             const names = remaining.map((row) => row.dataset?.displayName || row.dataset?.settingKey || "setting");
             const noun = remaining.length === 1 ? "change" : "changes";
-            statusRegion.textContent = `${remaining.length} browser ${noun} could not be discarded: ${names.join(", ")}. Reload the page before continuing.`;
+            message += ` ${remaining.length} browser ${noun} could not be discarded (${names.join(", ")}). Reload the page before continuing.`;
         }
+        statusRegion.textContent = message;
         statusRegion.hidden = false;
         statusRegion.focus?.();
     }

@@ -488,6 +488,51 @@ test('page-level Discard restores idle rendered output after edits and a confirm
     await expect(page.locator('.settings-actions')).toBeHidden();
 });
 
+for (const partialFailure of [false, true]) {
+    test(`page discard counts each modified setting once${partialFailure ? ' and reports a failed restoration' : ''}`, async ({ page }) => {
+        const label = rowFor(page, 'label.NameFirst');
+        const prefixes = rowFor(page, 'show_dl_ips');
+        const status = page.locator('#settings-status[role=alert]');
+        await applyLabel(page);
+        await changeButton(label).click();
+        await label.locator('.setting-value').fill('Unapplied edit');
+        await changeButton(prefixes).click();
+        await prefixes.locator('.ip-prefix-remove').first().click();
+        await changeButton(rowFor(page, 'custom_heading')).click(); // Untouched editor.
+        await expect(page.locator('.pending-changes-status')).toHaveText('1 change unsaved in this browser');
+        if (partialFailure) {
+            await label.evaluate((row: HTMLElement & { _discardPendingChange: () => void }) => {
+                const restore = row._discardPendingChange;
+                row._discardPendingChange = () => {
+                    row._discardPendingChange = restore;
+                    throw new Error('Restoration failed');
+                };
+            });
+        }
+
+        await discardChanges(page, 2);
+        await expectVisibleFocus(status);
+        await expect(prefixes.locator('[data-idle-text]')).toHaveText('10., 192.168.');
+        await expect(prefixes.locator('.setting-value-binding')).toBeDisabled();
+        if (partialFailure) {
+            await expect(status).toHaveText('Discarded 1 browser change. 1 browser change could not be discarded (First name). Reload the page before continuing.');
+            await expect(label.locator('.setting-value')).toHaveValue('Unapplied edit');
+            await expect(label.locator('.setting-value-binding')).toHaveValue('Given name');
+            await expectUnsavedWarning(page);
+            await discardChanges(page, 1);
+            await expectVisibleFocus(status);
+            await expect(status).toHaveText('Discarded 1 browser change.');
+        } else {
+            await expect(status).toHaveText('Discarded 2 browser changes.');
+        }
+        await expect(label.locator('[data-idle-text]')).toHaveText('First name');
+        await expect(label.locator('.setting-scope-status')).toHaveText('Shared draft');
+        await expect(page.locator('.setting-row[data-editing=true], .setting-row[data-dirty=true], .setting-row[data-edit-modified=true]')).toHaveCount(0);
+        await expect(page.locator('.setting-value-binding:enabled')).toHaveCount(0);
+        await expect(page.locator('.settings-actions')).toBeHidden();
+    });
+}
+
 test('review keeps semantic pending changes as the before/after comparison surface', async ({ page }) => {
     const customized = rowFor(page, 'custom_heading');
     const inherited = rowFor(page, 'drivers_license_button_text');

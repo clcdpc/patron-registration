@@ -812,7 +812,15 @@ test("discard attempts every dirty row and leaves unresolved work visible", () =
     const api = loadSettings(); const first = makeRow({ key: "failed-setting", baselineValue: "first", value: "first", inherited: true }); const second = makeRow({ key: "later-setting", baselineValue: "second", value: "second", inherited: true }); const form = makeForm([first.row, second.row]);
     api.SettingsEditor.initializeStandardRow(first.row, form); api.SettingsEditor.initializeStandardRow(second.row, form); first.change.click(); first.visible.value = "changed"; first.visible.emit("input"); second.change.click(); second.visible.value = "changed"; second.visible.emit("input");
     first.row._discardPendingChange = () => { throw new Error("restoration failed"); }; let laterAttempted = false; const secondOriginal = second.row._discardPendingChange; second.row._discardPendingChange = (options) => { laterAttempted = true; secondOriginal(options); };
-    const result = api.SettingsEditor.discardPendingChanges(form); assert.equal(laterAttempted, true); assert.equal(result.failures.length, 1); assert.equal(result.remainingDirtyRows.length, 1); assert.equal(first.row.dataset.dirty, "false"); assert.equal(first.row.dataset.editModified, "true"); assert.equal(second.row.dataset.dirty, "false");
+    const result = api.SettingsEditor.discardPendingChanges(form);
+    assert.equal(laterAttempted, true);
+    assert.equal(result.discardedCount, 1);
+    assert.equal(result.failures.length, 1);
+    assert.equal(result.remainingDirtyRows.length, 1);
+    assert.equal(first.row.dataset.dirty, "false");
+    assert.equal(first.row.dataset.editModified, "true");
+    assert.equal(second.row.dataset.dirty, "false");
+    assert.equal(second.row.dataset.editModified, "false");
 });
 
 test("production markup and CSS use one surface and the reusable revert dialog", () => {
