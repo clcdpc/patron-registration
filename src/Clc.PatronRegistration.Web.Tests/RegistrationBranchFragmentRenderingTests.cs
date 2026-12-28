@@ -189,6 +189,21 @@ public sealed class RegistrationBranchFragmentRenderingTests
     }
 
     [TestMethod]
+    public async Task SettingRow_RendersMultilineHeaderSourceAndSandboxedPreview()
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        const string header = "<p>Welcome</p>\r\n<p>Start here</p>";
+        var definition = new SettingCatalog().All.Single(setting => setting.Key == "registration_form_header");
+        var resolution = new ResolvedSetting(definition.Key, header, 3, "Branch", "", true, header, false);
+        var markup = await fixture.RenderSettingRowAsync(new SettingRowViewModel("intro", definition, resolution, null, null, null));
+
+        var source = Regex.Match(markup, @"<textarea id=""intro-value""[^>]*>([^<]*)</textarea>");
+        Assert.AreEqual(header, System.Net.WebUtility.HtmlDecode(source.Groups[1].Value));
+        StringAssert.Contains(markup, @"<iframe sandbox="""" class=""setting-html-value-preview""");
+        StringAssert.Contains(markup, @"data-html-capable=""true""");
+    }
+
+    [TestMethod]
     public async Task SettingsIndex_RevealsEachRejectedRowAndDescribesItsChangeButton()
     {
         using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);

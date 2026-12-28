@@ -77,7 +77,7 @@ test('loaded rows use one readable value surface and explicit actions', async ({
 test('HTML and template drawer summaries show safe compact raw source', async ({ page }) => {
     const footer = rowFor(page, 'custom_form_footer_html');
     const template = rowFor(page, 'welcome_email_template_html');
-    const inherited = rowFor(page, 'inherited_html_message');
+    const inherited = rowFor(page, 'registration_form_header');
     const draftRemove = rowFor(page, 'shared_draft_remove_override_html');
     const long = rowFor(page, 'long_hostile_html');
 
@@ -98,6 +98,36 @@ test('HTML and template drawer summaries show safe compact raw source', async ({
     await expect(long.locator('.setting-status')).toBeVisible();
     await expect(long.locator('img')).toHaveCount(0);
 });
+
+for (const customized of [false, true]) {
+    test(`multiline registration header preserves ${customized ? 'customized and edited' : 'inherited'} source through review and save`, async ({ page }) => {
+        const key = 'registration_form_header';
+        if (customized) {
+            const body = markup.replace(/(data-setting-key="registration_form_header"[^>]*data-baseline-mode=)"inherit" data-baseline-value=""/,
+                '$1"customize" data-baseline-value="&lt;p&gt;Local&#xD;&#xA;content.&lt;/p&gt;"');
+            await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body }));
+            await page.reload();
+        }
+        const row = rowFor(page, key);
+        const source = row.getByRole('textbox', { name: 'Source for Registration form introduction' });
+        const preview = row.locator('[data-idle-html]');
+        const loaded = customized ? '<p>Local\ncontent.</p>' : '<p>Inherited HTML\ncontent.</p>';
+        await changeButton(row).click();
+        await expect(source).toBeFocused();
+        await expect(source).toHaveValue(loaded);
+        await applyButton(row).click();
+        await expect(dirtyRows(page)).toHaveCount(customized ? 0 : 1);
+        const value = customized ? '<pre>One\n  Two</pre>\n<p onclick="test()">Next</p>' : loaded;
+        await changeButton(row).click();
+        await expect(source).toHaveValue(loaded);
+        if (customized) await source.fill(value);
+        await applyButton(row).click();
+        await expect(preview).toHaveAttribute('sandbox', '');
+        await expect(preview).toHaveAttribute('srcdoc', value.replace(' onclick="test()"', ''));
+        const review = (customized ? '' : 'Customize here: ') + value.replace(/\s+/g, ' ');
+        await expectSingleUpsert(page, 'setting-7', key, value.replaceAll('\n', '\r\n'), review);
+    });
+}
 
 test('idle customized HTML is rendered and Change swaps the same region to source', async ({ page }) => {
     const row = rowFor(page, 'custom_form_footer_html');

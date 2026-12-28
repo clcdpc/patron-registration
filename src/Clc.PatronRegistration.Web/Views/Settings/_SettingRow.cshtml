@@ -12,7 +12,7 @@
     bool hasDraftOperation = Model.DraftOperation.HasValue;
     bool isRemoveOverride = Model.DraftOperation == DraftOperation.RemoveOverride;
     bool isDraftUpsert = Model.DraftOperation == DraftOperation.Upsert;
-    bool preservesFullValueFormatting = definition.ValueType is SettingValueType.LongString or SettingValueType.Html or SettingValueType.EmailTemplate;
+    bool multiline = isHtml || definition.ValueType is SettingValueType.LongString or SettingValueType.EmailTemplate;
 
     // A loaded shared-draft operation is server state and becomes the browser
     // baseline without being treated as an unsaved browser change.
@@ -164,7 +164,7 @@
                 <iframe sandbox="" class="setting-html-value-preview" data-idle-html title="Rendered value for @definition.DisplayName" srcdoc="@idleHtml" hidden="@(idleHasValue && !string.IsNullOrEmpty(idleHtml) ? null : "hidden")"></iframe>
                 <div class="setting-idle-value" data-idle-text hidden="@(idleHasValue && !string.IsNullOrEmpty(idleHtml) ? "hidden" : null)">@idleText</div>
             }
-            else if (preservesFullValueFormatting)
+            else if (multiline)
             {
                 <pre class="setting-idle-value setting-idle-value-full" data-idle-text>@idleFullText</pre>
             }
@@ -245,10 +245,10 @@
                         {
                             <label for="@inputId">Value</label><input id="@inputId" class="setting-value" type="url" value="@editorValue" aria-describedby="@validationErrorId" readonly />
                         }
-                        else if (definition.ValueType is SettingValueType.LongString or SettingValueType.Html or SettingValueType.EmailTemplate)
+                        else if (multiline)
                         {
-                            <label class="visually-hidden" for="@inputId">@(definition.ValueType == SettingValueType.EmailTemplate ? "Source" : "Value") for @definition.DisplayName</label>
-                            <textarea id="@inputId" class="setting-value" rows="@(definition.ValueType == SettingValueType.EmailTemplate ? 12 : definition.ValueType == SettingValueType.Html ? 9 : 6)" aria-describedby="@validationErrorId" readonly>@editorValue</textarea>
+                            <label class="visually-hidden" for="@inputId">@(useCompactSourceSummary ? "Source" : "Value") for @definition.DisplayName</label>
+                            <textarea id="@inputId" class="setting-value" rows="@(definition.ValueType == SettingValueType.EmailTemplate ? 12 : isHtml ? 9 : 6)" aria-describedby="@validationErrorId" readonly>@editorValue</textarea>
                         }
                         else
                         {

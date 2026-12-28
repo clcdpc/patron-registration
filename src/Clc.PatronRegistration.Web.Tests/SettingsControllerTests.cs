@@ -685,7 +685,7 @@ public class SettingsControllerTests
     [TestMethod]
     public void LibraryAdministrator_DirectAndDraftSavesSanitizeHtmlExecutionSettingsBeforePersistence()
     {
-        const string malicious = "<p><strong>Keep this formatting</strong></p><script>alert(1)</script>" +
+        const string malicious = "<p><strong>Keep this formatting</strong></p>\r\n<p>Second line</p><script>alert(1)</script>" +
             "<img src=\"https://example.test/logo.png\" onerror=\"alert(2)\"><a href=\"javascript:alert(3)\">bad</a>";
         IReadOnlyList<SettingMutation>? directChanges = null;
         IReadOnlyList<SettingMutation>? draftChanges = null;
@@ -722,7 +722,7 @@ public class SettingsControllerTests
         foreach (var changes in new[] { directChanges!, draftChanges! })
         {
             var value = changes.Single().Value!;
-            StringAssert.Contains(value, "<strong>Keep this formatting</strong>");
+            StringAssert.Contains(value.ReplaceLineEndings("\n"), "<p><strong>Keep this formatting</strong></p>\n<p>Second line</p>");
             Assert.IsFalse(value.Contains("<script", StringComparison.OrdinalIgnoreCase));
             Assert.IsFalse(value.Contains("onerror", StringComparison.OrdinalIgnoreCase));
             Assert.IsFalse(value.Contains("javascript:", StringComparison.OrdinalIgnoreCase));
