@@ -231,7 +231,7 @@
         const operation = controls(row, ".operation");
         const binding = controls(row, ".setting-value-binding");
         if (operation) operation.value = state.operation;
-        if (binding) binding.value = state.value;
+        if (binding && row.dataset.sensitive !== "true") binding.value = state.value;
     }
 
     function compactSourcePreview(value) {
@@ -1338,6 +1338,13 @@
         showModal(reviewDialog, "#confirm-save");
     }
 
+    // A hidden input reflects its value into HTML. Supply replacements only to the outgoing form data.
+    form?.addEventListener("formdata", ({ formData }) => {
+        editor.querySelectorAll('.setting-row[data-sensitive="true"][data-dirty="true"]').forEach((row) => {
+            const binding = controls(row, ".setting-value-binding");
+            if (formData.has(binding.name)) formData.set(binding.name, proposedState(row).value);
+        });
+    });
     form?.addEventListener("submit", handleSubmit);
     document.querySelectorAll("form[data-guard-action]").forEach((guardedForm) => guardedForm.addEventListener("submit", handleSubmit));
     document.querySelector("[data-review-pending]")?.addEventListener("click", reviewPendingChanges);

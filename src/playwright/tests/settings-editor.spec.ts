@@ -1,7 +1,9 @@
 import { expect, test, type Dialog, type Page, type Route } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { type AddressInfo } from 'node:net';
+import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 
 const repositoryRoot = path.resolve(__dirname, '..', '..', '..');
@@ -518,7 +520,95 @@ test('HTML review compares compact raw source instead of generic configured labe
     await discardChanges(page, 1);
 });
 
-test('sensitive shared-draft RemoveOverride follows the draft baseline without exposing secrets', async ({ page }) => {
+// Even a retry trace would record typed values and native POST bodies.
+const sensitiveTest = test.extend({ trace: 'off' });
+
+async function expectMasked(page: Page, ...markers: string[]) {
+    const exposed = await page.evaluate(values => {
+        const containsMarker = (text: string) => values.some(value => text.includes(value));
+        return {
+            text: containsMarker(document.body.innerText),
+            attributes: Array.from(document.querySelectorAll('*')).some(element =>
+                Array.from(element.attributes).some(attribute => containsMarker(attribute.value))),
+            markup: containsMarker(document.documentElement.outerHTML),
+            storage: containsMarker(JSON.stringify([localStorage, sessionStorage]))
+        };
+    }, markers);
+    expect(exposed).toEqual({ text: false, attributes: false, markup: false, storage: false });
+}
+
+sensitiveTest('only applied replacements enter native saves and stay out of markup and storage', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const applied = randomUUID();
+    const temporary = randomUUID();
+    const row = rowFor(page, 'api_password');
+    const input = row.locator('input.setting-value');
+    const review = page.locator('#save-confirm');
+    const fields = {
+        ...settingsFields, 'Changes.Index': 'setting-24', 'Changes[setting-24].Key': 'api_password',
+        'Changes[setting-24].Operation': 'Upsert', 'Changes[setting-24].Value': applied
+    };
+    // Compare the complete requests without printing any field values on failure.
+    const expected: ReturnType<typeof post>[] = [];
+    const checkPost = async (path: string, data: Record<string, string>) => {
+        expected.push(post(path, data));
+        await expect.poll(() => isDeepStrictEqual(posts, expected)).toBe(true);
+        await expectMasked(page, applied, temporary);
+    };
+
+    await changeButton(row).click();
+    await expect(input).toHaveAttribute('type', 'password');
+    await page.keyboard.insertText(applied);
+    await expectMasked(page, applied);
+    await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    await applyButton(row).click();
+    await expectMasked(page, applied);
+    expect(await input.inputValue() === '').toBe(true);
+    await expect(row.locator('[data-idle-text]')).toHaveText('Configured');
+    await expect(row.locator('.summary-value')).toHaveText('Unsaved: Replacement entered');
+    await page.locator('[data-review-pending]').click();
+    await expectMasked(page, applied);
+    await expect(review.locator('tbody .review-pending-column')).toHaveText('Replacement entered');
+    await page.keyboard.press('Escape');
+
+    await changeButton(row).click();
+    expect(await input.inputValue() === '').toBe(true);
+    await page.keyboard.insertText(temporary);
+    await expectMasked(page, applied, temporary);
+    await page.locator(draftSave).click();
+    await checkPost('/settings/drafts/changes', fields);
+    await cancelButton(row).click();
+    await expectMasked(page, applied, temporary);
+    await page.locator('[data-edit-cancel-discard]').click();
+    await expectMasked(page, applied, temporary);
+    await page.locator(liveSave).click();
+    await expectMasked(page, applied, temporary);
+    await page.locator('#confirm-save').click();
+    await checkPost('/settings/direct-save', fields);
+
+    await revertButton(row).click();
+    await expectMasked(page, applied, temporary);
+    await page.locator('[data-revert-affirm]').click();
+    await expectMasked(page, applied, temporary);
+    await page.locator(draftSave).click();
+    await checkPost('/settings/drafts/changes', {
+        ...fields, 'Changes[setting-24].Operation': 'RemoveOverride', 'Changes[setting-24].Value': ''
+    });
+
+    await changeButton(row).click();
+    await page.keyboard.insertText(temporary);
+    await applyButton(row).click();
+    await discardChanges(page, 1);
+    await expectMasked(page, applied, temporary);
+    await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    await applyLabel(page);
+    await page.locator(draftSave).click();
+    await checkPost('/settings/drafts/changes', labelFields);
+});
+
+sensitiveTest('sensitive shared-draft RemoveOverride follows the draft baseline without exposing secrets', async ({ page }) => {
+    const first = randomUUID();
+    const second = randomUUID();
     const noInherited = rowFor(page, 'shared_draft_secret_no_inherited');
     const inherited = rowFor(page, 'shared_draft_secret_inherited');
     await expect(noInherited.locator('[data-idle-text]')).toHaveText('Not configured');
@@ -529,14 +619,14 @@ test('sensitive shared-draft RemoveOverride follows the draft baseline without e
     await changeButton(noInherited).click();
     await expect(noInherited.locator('[data-editor-surface]')).toBeVisible();
     await expect(noInherited.locator('input.setting-value')).toHaveValue('');
-    await noInherited.locator('input.setting-value').fill('temporary-secret');
+    await page.keyboard.insertText(first);
     await expect(noInherited).toHaveAttribute('data-dirty', 'false');
     await applyButton(noInherited).click();
     await expect(noInherited).toHaveAttribute('data-dirty', 'true');
     await page.getByRole('button', { name: 'Review 1 change' }).click();
     const review = page.locator('#save-confirm');
+    await expectMasked(page, first);
     await expect(review.locator('tbody')).toContainText('Replacement entered');
-    await expect(review.locator('tbody')).not.toContainText('temporary-secret');
     await review.getByRole('button', { name: 'Close' }).click();
     await discardChanges(page, 1);
     await expect(noInherited.locator('[data-idle-text]')).toHaveText('Not configured');
@@ -544,15 +634,15 @@ test('sensitive shared-draft RemoveOverride follows the draft baseline without e
     await changeButton(inherited).click();
     await expect(inherited.locator('[data-editor-surface]')).toBeVisible();
     await expect(inherited.locator('input.setting-value')).toHaveValue('');
-    await inherited.locator('input.setting-value').fill('another-temporary-secret');
+    await page.keyboard.insertText(second);
     await expect(inherited).toHaveAttribute('data-dirty', 'false');
     await cancelButton(inherited).click();
     const editCancel = page.locator('#edit-cancel-dialog');
     await expect(editCancel).toHaveAccessibleName('Discard edits?');
     await expect(editCancel).toContainText('The changes in this editor have not been applied.');
     await editCancel.getByRole('button', { name: 'Discard edits' }).click();
+    await expectMasked(page, first, second);
     await expect(inherited.locator('[data-idle-text]')).toHaveText('Configured');
-    await expect(page.locator('body')).not.toContainText('another-temporary-secret');
 });
 
 test('idle HTML previews are taller but bounded, scrollable, and keep the revert dialog compact', async ({ page }) => {
