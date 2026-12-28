@@ -203,6 +203,21 @@ public sealed class RegistrationBranchFragmentRenderingTests
         StringAssert.Contains(markup, @"data-html-capable=""true""");
     }
 
+    [TestMethod]
+    public async Task SettingsIndex_SelectsTheAuthorizedFormRegardlessOfCodeCasing()
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var markup = await fixture.RenderSettingsAsync("Index", new SettingsIndexViewModel
+        {
+            OrganizationId = 3,
+            FormCode = "School",
+            FormCodes = [new("", "Default", null, 1), new("school", "School form", null, 2)]
+        });
+
+        StringAssert.Contains(markup, @"<option value=""school"" selected=""selected"">School form</option>");
+        StringAssert.Contains(markup, @"name=""FormCode"" value=""School""");
+    }
+
     [DataTestMethod]
     [DataRow(false)]
     [DataRow(true)]

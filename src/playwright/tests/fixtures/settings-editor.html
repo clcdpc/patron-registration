@@ -14,8 +14,8 @@
     <nav class="settings-navigation" aria-label="Settings administration"><a href="/audit">Audit history</a></nav>
     <section class="settings-search">
         <form method="get" action="/context" class="settings-context" aria-label="Choose settings context">
-            <label for="organization-scope">Scope</label><select id="organization-scope" name="organizationId"><option value="main">Main</option><option value="branch">Branch</option></select>
-            <label for="form-code-scope">Form</label><select id="form-code-scope" name="formCode"><option value="registration">Registration</option><option value="alternate">Alternate</option></select>
+            <label for="organization-scope">Scope</label><select id="organization-scope" name="organizationId"><optgroup label="Library"><option value="12" selected>Main</option></optgroup><optgroup label="Branch"><option value="21">Branch</option></optgroup></select>
+            <label for="form-code-scope">Form</label><select id="form-code-scope" name="formCode"><option value="">Default form</option><option value="registration" selected>Registration</option><option value="alternate">Alternate</option></select>
         </form>
         <label for="setting-status-filter">Status</label>
         <select id="setting-status-filter"><option value="all">All settings</option><option value="unsaved">Unsaved changes</option><option value="draft">Shared draft</option></select>

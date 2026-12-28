@@ -488,6 +488,16 @@ test('page-level Discard restores idle rendered output after edits and a confirm
     await expect(page.locator('.settings-actions')).toBeHidden();
 });
 
+async function failNextDiscard(row: Locator) {
+    await row.evaluate((element: HTMLElement & { _discardPendingChange: () => void }) => {
+        const restore = element._discardPendingChange;
+        element._discardPendingChange = () => {
+            element._discardPendingChange = restore;
+            throw new Error('Restoration failed');
+        };
+    });
+}
+
 for (const partialFailure of [false, true]) {
     test(`page discard counts each modified setting once${partialFailure ? ' and reports a failed restoration' : ''}`, async ({ page }) => {
         const label = rowFor(page, 'label.NameFirst');
@@ -501,13 +511,7 @@ for (const partialFailure of [false, true]) {
         await changeButton(rowFor(page, 'custom_heading')).click(); // Untouched editor.
         await expect(page.locator('.pending-changes-status')).toHaveText('1 change unsaved in this browser');
         if (partialFailure) {
-            await label.evaluate((row: HTMLElement & { _discardPendingChange: () => void }) => {
-                const restore = row._discardPendingChange;
-                row._discardPendingChange = () => {
-                    row._discardPendingChange = restore;
-                    throw new Error('Restoration failed');
-                };
-            });
+            await failNextDiscard(label);
         }
 
         await discardChanges(page, 2);
@@ -792,11 +796,11 @@ test('context guard allows an untouched editor and prompts for a modified buffer
     const scope = page.locator('#organization-scope');
     const dialog = page.locator('#unsaved-changes-dialog');
     await changeButton(row).click();
-    await scope.selectOption('branch');
+    await scope.selectOption('21');
     await expect(dialog).toBeHidden();
 
     await row.locator('#custom-heading-value').fill('Modified heading');
-    await scope.selectOption('main');
+    await scope.selectOption('21');
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('1 change');
     await dialog.getByRole('button', { name: 'Keep editing' }).click();
@@ -835,10 +839,10 @@ async function capturePosts(page: Page) {
     return posts;
 }
 
-async function expectSingleUpsert(page: Page, token: string, key: string, value: string, review: string) {
+async function expectSingleUpsert(page: Page, token: string, key: string, value: string, review: string, target = settingsFields) {
     const posts = await capturePosts(page);
     const fields = {
-        ...settingsFields, 'Changes.Index': token, [`Changes[${token}].Key`]: key,
+        ...target, 'Changes.Index': token, [`Changes[${token}].Key`]: key,
         [`Changes[${token}].Operation`]: 'Upsert', [`Changes[${token}].Value`]: value
     };
     await page.locator(draftSave).click();
@@ -861,6 +865,47 @@ const labelFields = {
     ...settingsFields, 'Changes.Index': 'setting-28', 'Changes[setting-28].Key': 'label.NameFirst',
     'Changes[setting-28].Operation': 'Upsert', 'Changes[setting-28].Value': 'Given name'
 };
+
+async function expectContext(page: Page, organizationId: string, formCode: string) {
+    await expect(page.locator('#organization-scope')).toHaveValue(organizationId);
+    await expect(page.locator('#form-code-scope')).toHaveValue(formCode);
+    await expect(page.locator('#form-code-scope')).toBeEnabled();
+    await expect(page.locator('#settings-form [name=OrganizationId]')).toHaveValue(organizationId);
+    await expect(page.locator('#settings-form [name=FormCode]')).toHaveValue(formCode);
+}
+
+for (const [id, value, query] of [
+    ['organization-scope', '21', 'organizationId=21'],
+    ['form-code-scope', 'alternate', 'organizationId=12&formCode=alternate']
+]) {
+    test(`${id} stays on the save target after cancellation, partial discard and a no-content response`, async ({ page }) => {
+        const selector = page.locator('#' + id);
+        const guard = page.locator('#unsaved-changes-dialog');
+        await applyLabel(page);
+        await selector.selectOption(value);
+        await guard.locator('[data-dialog-cancel]').click();
+        await expect(selector).toBeFocused();
+        await expectContext(page, '12', 'registration');
+
+        const other = rowFor(page, 'custom_heading');
+        await changeButton(other).click();
+        await other.locator('#custom-heading-value').fill('Temporary');
+        await failNextDiscard(rowFor(page, 'label.NameFirst'));
+        await selector.selectOption(value);
+        await guard.locator('[data-guard-discard]').click();
+        await expect(page.locator('#settings-status')).toContainText('Discarded 1 browser change. 1 browser change could not be discarded');
+        await expectContext(page, '12', 'registration');
+        await expectUnsavedWarning(page);
+        await expectSingleUpsert(page, 'setting-28', 'label.NameFirst', 'Given name', 'Given name');
+
+        await selector.selectOption(value);
+        const request = page.waitForRequest('http://fixture.test/context?' + query);
+        await guard.locator('[data-guard-discard]').click();
+        await request;
+        await expect(dirtyRows(page)).toHaveCount(0);
+        await expectContext(page, '12', 'registration');
+    });
+}
 
 test('first draft click posts once, then live saves each require their own confirmation', async ({ page }) => {
     const posts = await capturePosts(page);
@@ -1314,10 +1359,10 @@ test('an incomplete optional number guards navigation until the entry is cleared
     await applyButton(row).click();
     await expect(input).toBeFocused();
     await expect(row.locator('.setting-value-binding')).toBeDisabled();
-    await scope.selectOption('branch');
+    await scope.selectOption('21');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Keep editing' }).click();
-    await expect(scope).toHaveValue('main');
+    await expect(scope).toHaveValue('12');
     await expectUnsavedWarning(page, 0);
     expect(await badInput()).toBe(true);
 
@@ -1326,7 +1371,7 @@ test('an incomplete optional number guards navigation until the entry is cleared
     await expect(input).toHaveValue('');
     expect(await badInput()).toBe(false);
     const cleared = page.waitForRequest('**/context?*');
-    await scope.selectOption('branch');
+    await scope.selectOption('21');
     await cleared;
     await expect(dialog).toBeHidden();
 });

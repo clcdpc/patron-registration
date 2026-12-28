@@ -91,7 +91,7 @@
                 <select id="form-code-scope" name="formCode">
                     @foreach (var form in Model.FormCodes)
                     {
-                        bool isSelectedForm = form.FormCode == Model.FormCode;
+                        bool isSelectedForm = form.FormCode.Equals(Model.FormCode, StringComparison.OrdinalIgnoreCase);
                         <option value="@form.FormCode" selected="@isSelectedForm">@form.DisplayName</option>
                     }
                 </select>

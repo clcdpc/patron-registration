@@ -105,16 +105,36 @@
         if (!contextForm) return;
         const organizationScope = contextForm.querySelector("#organization-scope");
         const formCodeScope = contextForm.querySelector("#form-code-scope");
-        if (organizationScope) organizationScope.dataset.committedValue = organizationScope.value;
-        if (formCodeScope) formCodeScope.dataset.committedValue = formCodeScope.value;
-        organizationScope?.addEventListener("change", () => {
-            const action = () => { if (formCodeScope) formCodeScope.disabled = true; contextForm.requestSubmit(); };
-            navigationGuard(action, organizationScope);
-        });
-        formCodeScope?.addEventListener("change", () => {
-            const action = () => contextForm.requestSubmit();
-            navigationGuard(action, formCodeScope);
-        });
+        const selectors = [organizationScope, formCodeScope];
+
+        // History can restore a different selection from the one rendered by Razor.
+        function restoreContext() {
+            for (const selector of selectors) {
+                const loaded = selector.querySelector("option[selected]");
+                if (loaded) loaded.selected = true;
+            }
+            formCodeScope.disabled = false;
+        }
+
+        function changeContext({ currentTarget }) {
+            const requested = currentTarget.value;
+            restoreContext();
+            navigationGuard(() => {
+                // Only the navigation GET targets the requested context. The current
+                // page can stay open even after a successful requestSubmit().
+                try {
+                    currentTarget.value = requested;
+                    formCodeScope.disabled = currentTarget === organizationScope;
+                    contextForm.requestSubmit();
+                } finally {
+                    restoreContext();
+                }
+            }, currentTarget);
+        }
+
+        restoreContext();
+        window.addEventListener("pageshow", restoreContext);
+        selectors.forEach(selector => selector.addEventListener("change", changeContext));
     }
 
     initializeSettingsContext(document.querySelector(".settings-context"));
@@ -1245,9 +1265,6 @@
     restoreUiState();
 
     const dirtyCount = () => editor?.querySelectorAll?.('.setting-row[data-dirty="true"]')?.length || 0;
-    function restoreContextControl(trigger) {
-        if (trigger?.dataset?.committedValue !== undefined) trigger.value = trigger.dataset.committedValue;
-    }
     function unsavedMessage(count) {
         return `You have ${count} ${count === 1 ? "change" : "changes"} that ${count === 1 ? "has" : "have"} not been saved.`;
     }
@@ -1392,7 +1409,6 @@
 
     function navigationGuard(action, trigger) {
         if (hasImageUpload()) {
-            restoreContextControl(trigger);
             blockActiveEdit(editor, statusRegion);
             return false;
         }
@@ -1418,7 +1434,6 @@
     function cancelWorkflowDialog(owner) {
         if (!owner) return;
         if (owner.open) owner.close();
-        restoreContextControl(owner._trigger);
         owner._trigger?.focus?.();
         pendingNavigation = null;
     }
