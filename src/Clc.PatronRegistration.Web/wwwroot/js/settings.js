@@ -604,7 +604,8 @@
             const state = ensureEditorState(row);
             if (!state.editing) return;
             const initial = row.dataset.sensitive === "true" ? "" : state.value;
-            state.editModified = normalizeValue(row, editorValue(row)) !== initial;
+            // Incomplete numeric input can report an empty value until it parses.
+            state.editModified = initialValues.some(control => control.validity?.badInput) || normalizeValue(row, editorValue(row)) !== initial;
             updateEditorAvailability(row, state);
         }
 

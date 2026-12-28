@@ -1007,6 +1007,42 @@ test('replacing a live link posts false without a live confirmation', async ({ p
     })]);
 });
 
+test('an incomplete optional number guards navigation until the entry is cleared', async ({ page }) => {
+    const row = rowFor(page, 'add_to_record_set_id');
+    const input = row.locator('input[type=number]');
+    const scope = page.locator('#organization-scope');
+    const dialog = page.locator('#unsaved-changes-dialog');
+    const badInput = () => input.evaluate(el => (el as HTMLInputElement).validity.badInput);
+    await changeButton(row).click();
+    await expect(input).toHaveValue('');
+    const untouched = page.waitForRequest('**/context?*');
+    await page.locator('#form-code-scope').selectOption('alternate');
+    await untouched;
+    await expect(dialog).toBeHidden();
+
+    await input.press('-');
+    await expect(input).toHaveValue('');
+    expect(await badInput()).toBe(true);
+    await applyButton(row).click();
+    await expect(input).toBeFocused();
+    await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    await scope.selectOption('branch');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(scope).toHaveValue('main');
+    await expectUnsavedWarning(page, 0);
+    expect(await badInput()).toBe(true);
+
+    await input.press('End');
+    await input.press('Backspace');
+    await expect(input).toHaveValue('');
+    expect(await badInput()).toBe(false);
+    const cleared = page.waitForRequest('**/context?*');
+    await scope.selectOption('branch');
+    await cleared;
+    await expect(dialog).toBeHidden();
+});
+
 test('invalid temporary controls fail Apply but cannot block or enter unrelated saves', async ({ page }) => {
     const posts = await capturePosts(page);
     await applyLabel(page);
@@ -1019,6 +1055,11 @@ test('invalid temporary controls fail Apply but cannot block or enter unrelated 
     await applyButton(email).click();
     await expect(email.locator('input[type=email]')).toBeFocused();
     await expect(email.locator('.setting-value-binding')).toBeDisabled();
+    const number = rowFor(page, 'add_to_record_set_id');
+    await changeButton(number).click();
+    await page.keyboard.press('-');
+    await applyButton(number).click();
+    await expect(number.locator('input[type=number]')).toBeFocused();
     const required = rowFor(page, 'require.EmailAddress');
     await changeButton(required).click();
     await required.locator('[value=true]').check();
