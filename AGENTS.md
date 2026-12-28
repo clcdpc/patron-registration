@@ -1,149 +1,156 @@
-# Repository engineering guidance
+# Patron registration repository instructions
 
-## Primary engineering principle
+## Scope and implementation
 
-Prefer the simplest implementation that satisfies the actual application
-requirement.
+Read the request, linked issues, approved decisions and relevant code and tests.
+Identify what must change, what must keep working and which outcomes to prevent.
+Preserve unrelated work. Choose the simplest implementation that meets the
+current requirement. Avoid speculative frameworks, compatibility layers and
+historical state models.
 
-Do not introduce frameworks, generalized infrastructure, compatibility layers,
-historical-state models, or extensive defensive machinery unless the current
-requirement demonstrably needs them.
+Give each piece of mutable state one owner. Derive displayed values, controls
+and feedback from it. Trace shared callers and correct the cause across affected
+paths. After each fix, check for duplicated state, new exceptions and obsolete
+code, tests or documentation. If the solution keeps growing, reconsider the
+design against the original requirement before adding more machinery.
 
-When several approaches are correct, prefer the one with:
+## Branches, batches and delivery
 
-1. fewer concepts,
-2. less code,
-3. fewer maintained states,
-4. fewer abstractions,
-5. easier deletion or replacement,
-6. tests focused on observable behavior rather than implementation machinery.
-
-## Scope discipline
-
-Solve the requested problem, not hypothetical future versions of it.
-
-Before adding infrastructure to support a possible edge case, historical state,
-extension point, or future requirement, verify that the repository currently
-needs to support it.
-
-Do not preserve complexity solely because an earlier implementation introduced
-it.
-
-## Review and fix cycles
-
-A review finding is not automatically a request for a generalized solution.
-
-When fixing a finding:
-
-- make the smallest change that corrects the verified problem;
-- do not broaden the design unless required for correctness;
-- reconsider whether existing complexity can be removed instead of extended;
-- avoid creating new abstractions solely to make a local fix cleaner;
-- preserve the original architectural goal of the task.
-
-After each review/fix cycle, explicitly check for complexity creep:
-
-- Did the fix materially increase implementation size?
-- Did it introduce another representation of state?
-- Did it add machinery for scenarios the application does not actually support?
-- Can code added in an earlier cycle now be deleted?
-- Is the resulting design simpler to explain than before?
-
-If a sequence of individually reasonable fixes causes the implementation to
-become substantially more complex, stop extending the design and reconsider
-the underlying approach.
+- Start new work from current `origin/master` on `codex/i<number>-<description>`
+  for issue work or `codex/<description>` otherwise. Continue follow-ups on the
+  existing PR branch.
+- Handle related issues sequentially in one checkout and PR unless directed
+  otherwise. Check each issue as you go. Review the full diff and verify the
+  combined behavior before delivery.
+- Inspect staged and unstaged changes. For PR work, make logical commits, push
+  the branch and open or update the PR against `master`. Leave it unmerged.
+  Direct pushes to `master`, merges, release tags, publishing and deployment
+  each require explicit authorization.
 
 ## C# formatting
 
-Favor compact horizontal formatting when a statement is straightforward and
-remains easy to scan.
+Use braces for control flow. Keep straightforward declarations, calls, logging,
+conditions and constructor expressions on one line when easy to scan, including
+named arguments and `ConfigureAwait(false)`. Lines around 180 characters or
+occasionally longer are fine. Wrap for comprehension. Keep multi-entry
+initializers, switch expressions, multi-step LINQ and complex conditions
+vertical. Keep each LINQ operation compact. Separate logical operations with
+blank lines.
 
-Do not vertically expand code merely because a declaration, invocation,
-condition, constructor call, or logging call has several parameters.
+## Patron registration
 
-Prefer method and constructor declarations on one line when they remain easy to
-read:
+- Trace changes through MVC binding, selected-branch validation, transformation
+  and the final PAPI request. Recheck branch eligibility on the server. Use the
+  selected branch's settings and credentials. Preserve binding errors when
+  revalidating and check affected standard, school, e-card, student and teacher
+  paths.
+- Keep `PrepareSubmission` non-mutating. Reject binding and validation errors
+  before `ExecutePreparedSubmission`. Check the captured request and verify
+  that rejected submissions cause no patron creation, email or success history
+  writes. If a create call returns no response, the patron may already exist.
+  Never retry blindly.
+- Use synthetic data. Keep credentials, preview tokens, sensitive values, real
+  patron details, barcodes and raw PAPI responses out of logs, test artifacts,
+  commits and PRs.
 
-```csharp
-public PatronRegistrationService(IPapiClient papiClient, ILogger<PatronRegistrationService> logger, IRegistrationRepository repository)
-{
-    _papiClient = papiClient;
-    _logger = logger;
-    _repository = repository;
-}
-```
+## Settings administration
 
-Prefer straightforward method calls on one line, including named arguments and
-`ConfigureAwait(false)`:
+Follow [ADMINISTRATION.md](ADMINISTRATION.md) for the detailed contracts.
 
-```csharp
-response = await _papiClient.PatronBasicDataGetAsync(barcode, password, addresses: false, notes: false, cancellationToken).ConfigureAwait(false);
-```
+- Enforce role, organization, form and sensitive-setting permissions on every
+  administration read and write. Treat selectors and hidden inputs as untrusted.
+  Use the catalog as the write allowlist. Check restricted drafts and audit
+  visibility for both global and library administrators.
+- Share resolution across registration, administration and previews. Resolve
+  branch, library, then system, checking the named form before the default at
+  each level. Distinguish an explicit blank, removal of an override and no
+  change. Verify the effective value at the operational branch.
+- Preserve scope version checks, atomic saves, audit records and cache generation
+  updates. Draft-only edits leave live settings unchanged. A failed cache refresh
+  after commit must preserve the successful write result.
+- Revalidate preview links and branch eligibility. Invalid previews must fail
+  closed. Safe preview validates without creating patrons, sending email or
+  writing success history. Live preview requires explicit link permission and
+  successful admission against the current generation before using the
+  captured snapshot.
+- Follow [database/AGENTS.md](database/AGENTS.md) for database changes. Keep
+  [the SQL update](database/settings-administration.sql) rerunnable and atomic.
+  Keep deployment separate from application startup.
 
-Prefer straightforward compound conditions on one line:
+## Browser behavior and accessibility
 
-```csharp
-if (request.OrganizationId <= 0 || string.IsNullOrWhiteSpace(request.Barcode) || string.IsNullOrWhiteSpace(request.LastName))
-{
-    return RegistrationResult.Invalid("Organization, barcode, and last name are required.");
-}
-```
+Use native controls, Razor encoding and safe DOM APIs. Preserve server-side
+validation and HTML sanitization. Keep labels, errors, status announcements
+and focus consistent with visible state. Exercise keyboard navigation in both
+directions, dismissal and focus restoration, pointer input, narrow layouts
+and zoom where affected.
 
-Prefer simple constructor and factory calls on one line:
+Distinguish temporary edits, changes pending in the browser, shared drafts
+and live values. Check what review and save actually submit. Exercise cancel,
+discard, navigation and failed saves. Verify that stale responses cannot undo
+a newer branch selection or edit.
 
-```csharp
-return new RegistrationResult(papiResponse.PatronId, papiResponse.Barcode, successfulItems, papiResponse.Warnings);
-```
+## Regression evidence
 
-Do not enforce a small hard line-length limit. Lines around 180 characters, and
-occasionally longer, are acceptable when the expression remains simple and easy
-to scan. Wrap because doing so improves comprehension, not merely because a line
-is long.
+Reproduce defects before editing where practical. Test the corrected behavior,
+a working control and relevant failure or recovery paths. Prefer representative
+transitions and observable outcomes. Investigate failures before changing
+assertions. For documentation changes, check links and claims against the
+target tree.
 
-Keep structures vertical when their structure is useful to the reader,
-including:
+- Build with `dotnet build src/Clc.PatronRegistration.sln`. Run [`./test.sh`](test.sh)
+  from the root for JavaScript and deterministic .NET tests. For full SQL
+  coverage, set `PATRON_REGISTRATION_TEST_SQL_CONNECTION_STRING` to a disposable
+  SQL Server as in [deterministic CI](.github/workflows/deterministic.yml).
+  The fixtures create and drop databases. Check for skipped tests.
+- For settings UI changes, check [the Playwright scripts](src/playwright/package.json).
+  If `test:settings` is available, run `npm ci`, `npx playwright install chromium firefox`
+  and `npm run test:settings` in `src/playwright`. The registration spec submits
+  a form. Verify isolation before running it. Report manual visual and assistive
+  technology checks separately from automated coverage.
+- Follow [REGISTRATION_TESTING.md](REGISTRATION_TESTING.md) for release validation.
+  Never run live registration or contact live providers without explicit
+  authorization. The protected DEVELOPMENT smoke test can create one patron.
+  Preserve the opt-in and host checks. Never rerun a possibly successful create.
 
-- object and collection initializers with multiple entries;
-- LINQ pipelines with multiple operations;
-- switch expressions;
-- genuinely complex Boolean expressions;
-- statements whose nested expressions become difficult to scan horizontally.
+## Independent review and PR closure audits
 
-When a LINQ pipeline is vertical, keep each individual operation compact when
-possible:
+For a closure audit or merge-readiness review, a PR number is sufficient.
+Keep the review read-only unless directed otherwise. Preserve the checkout,
+isolate probes and leave published feedback and PR state untouched.
 
-```csharp
-var successfulItems = papiResponse.Items
-    .Where(item => item.Status == PatronItemStatus.Success)
-    .OrderBy(item => item.Sequence)
-    .Select(item => new RegistrationItem(item.Id, item.Barcode, item.Description))
-    .ToList();
-```
+1. Fetch the published head and target. Record both SHAs, the merge base and
+   the revision actually tested. Read the PR, issues, decisions, discussion
+   and earlier findings. Map each approved requirement to evidence.
+2. Inspect every changed file and reassess the full contract on every pass.
+   Check shared callers, failure paths, fixture fidelity and weakened assertions.
+   On follow-ups, check fixes together and recheck previously passing behavior.
+   Reproduce material findings and compare with the base.
+3. Reuse evidence while its inputs and assumptions hold. Run missing or
+   invalidated checks and investigate new concerns. Preserve required gates.
+   Distinguish fresh results, prior evidence, skips and unverified claims.
+   Recheck both remote tips and reconcile changes before the verdict.
+4. Report one verdict covering the candidate, requirements, evidence,
+   limitations and each assessment below.
 
-Use braces for control-flow statements.
+| Assessment | Ratings |
+| --- | --- |
+| Functional approval | GRANTED / WITHHELD |
+| Deterministic CI | PASS / FAIL / NOT REQUIRED / UNVERIFIED |
+| SQL integration | PASS / FAIL / NOT REQUIRED / UNVERIFIED |
+| Browser tests | PASS / FAIL / NOT REQUIRED / UNVERIFIED |
+| Manual accessibility | PASS / FAIL / NOT REQUIRED / PENDING |
+| Live DEVELOPMENT validation | PASS / FAIL / NOT REQUIRED / PENDING |
+| Merge readiness | READY / NOT READY |
 
-Blank lines should separate logical operations, not individual syntactic pieces.
-Avoid line breaks that make a single straightforward statement harder to read as
-a unit.
+Use NOT REQUIRED only for inapplicable checks. Live release validation is
+outside ordinary PR review. Withhold readiness for unmet requirements,
+introduced or worsened regressions, or missing required evidence. Separate
+baseline defects and optional improvements. Escalate material privacy,
+authorization or data integrity risks for an explicit decision.
 
-## Testing
-
-Tests should primarily verify externally meaningful behavior and important
-failure guarantees.
-
-Do not build large test matrices around internal machinery that should not
-exist in the first place.
-
-Prefer representative state transitions and invariants over exhaustive
-permutations of implementation details.
-
-## Definition of done
-
-Before considering a task complete:
-
-- run the repository's normal build and test commands;
-- verify the requested behavior;
-- inspect the final diff for unnecessary complexity;
-- remove obsolete code, tests, and documentation;
-- compare the final implementation against the simplicity of the original
-  requirement, not merely against the previous iteration.
+For each substantive finding give the location, expected and actual behavior,
+reproduction, baseline comparison, impact, cause and smallest credible fix.
+Consolidate required corrections into one fenced `text` task with regression
+checks for the existing PR branch. Leave the PR open and unmerged unless
+explicitly authorized to merge.
