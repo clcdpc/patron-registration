@@ -147,8 +147,13 @@
         try { return [...(row?.querySelectorAll?.(selector) || [])]; } catch { return []; }
     }
 
+    function sourceValue(row, value) {
+        if (!value && row.dataset.valueType === "boolean") return "false";
+        return String(value ?? "").replace(/\r\n?/g, "\n");
+    }
+
     function normalizeValue(row, value) {
-        const text = (value === null || value === undefined ? "" : String(value)).replace(/\r\n?/g, "\n");
+        const text = sourceValue(row, value);
         if (row?.dataset?.valueType === "boolean") return text.trim().toLowerCase() === "true" ? "true" : "false";
         if (row?.dataset?.valueType === "ip-prefixes" || controls(row, "[data-ip-prefix-editor]")) {
             return text.split(";").map((part) => part.trim()).filter(Boolean).join(";");
@@ -165,7 +170,7 @@
 
     function baselineState(row) {
         const mode = row?.dataset?.baselineMode || "customize";
-        return { mode, operation: mode === "inherit" ? "RemoveOverride" : "Upsert", value: normalizeValue(row, row?.dataset?.baselineValue || "") };
+        return { mode, operation: mode === "inherit" ? "RemoveOverride" : "Upsert", value: sourceValue(row, row.dataset.baselineValue) };
     }
 
     function booleanValueControls(row) {
@@ -241,7 +246,7 @@
         const baseline = baselineState(row);
         row._settingsEditorState = {
             mode: baseline.mode,
-            value: baseline.mode === "customize" ? baseline.value : normalizeValue(row, row?.dataset?.inheritedValue || ""),
+            value: baseline.mode === "customize" ? baseline.value : sourceValue(row, row.dataset.inheritedValue),
             editing: false,
             editModified: false
         };
@@ -252,7 +257,7 @@
         if (typeof row?._settingsProposedState === "function") return row._settingsProposedState();
         const state = ensureEditorState(row);
         if (state.mode === "inherit") return { ...state, operation: "RemoveOverride", value: "" };
-        return { ...state, mode: "customize", operation: "Upsert", value: normalizeValue(row, state.value) };
+        return { ...state, mode: "customize", operation: "Upsert" };
     }
 
     function sameState(row, proposed, baseline = baselineState(row)) {
@@ -338,6 +343,7 @@
     function safeBrowserSummary(row, value, operation) {
         if (operation === "RemoveOverride") return row?.dataset?.hasInherited === "true" ? "Use inherited value" : "Remove customization";
         if (row?.dataset?.sensitive === "true") return "Replacement entered";
+        value = normalizeValue(row, value);
         const valueType = row?.dataset?.valueType;
         if (row?.dataset?.batchRequired === "true") return String(value).toLowerCase() === "true" ? "Required" : "Optional";
         if (valueType === "boolean") return String(value).toLowerCase() === "true" ? "Yes" : "No";
@@ -662,12 +668,15 @@
         const cancel = controls(row, ".setting-cancel");
         const revert = controls(row, ".setting-revert");
 
+        // Single-line inputs remove line breaks, and email and URL inputs trim
+        // whitespace. Compare with what the browser actually accepted on Change.
+        let initialEditorValue;
+
         function updateEditBuffer() {
             const state = ensureEditorState(row);
             if (!state.editing) return;
-            const initial = row.dataset.sensitive === "true" ? "" : state.value;
             // Incomplete numeric input can report an empty value until it parses.
-            state.editModified = initialValues.some(control => control.validity?.badInput) || normalizeValue(row, editorValue(row)) !== initial;
+            state.editModified = initialValues.some(control => control.validity?.badInput) || editorValue(row) !== initialEditorValue;
             updateEditorAvailability(row, state);
         }
 
@@ -680,6 +689,7 @@
                 setEditorValue(row, "");
                 resetSensitiveEditor(row);
             } else setEditorValue(row, state.value);
+            initialEditorValue = editorValue(row);
             updateStandardRow(row, settingsForm);
             (valueControls(row)[0] || controls(row, ".ip-prefix-input"))?.focus?.();
         }
@@ -705,13 +715,13 @@
         function applyEdit() {
             const state = ensureEditorState(row);
             if (!state.editing || !validateEditor()) return false;
-            const value = normalizeValue(row, editorValue(row));
+            const value = editorValue(row);
             if (row.dataset?.sensitive === "true" && !value) {
                 discardEdit();
                 return true;
             }
             state.mode = "customize";
-            state.value = value;
+            if (value !== initialEditorValue) state.value = normalizeValue(row, value);
             state.editing = false;
             state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
@@ -727,7 +737,7 @@
         row._applyRevert = () => {
             const state = ensureEditorState(row);
             state.mode = "inherit";
-            state.value = row.dataset?.sensitive === "true" ? "" : normalizeValue(row, row.dataset?.inheritedValue || "");
+            state.value = row.dataset?.sensitive === "true" ? "" : sourceValue(row, row.dataset.inheritedValue);
             state.editing = false;
             state.editModified = false;
             setEditorValue(row, state.value);
@@ -790,7 +800,7 @@
             const baseline = baselineState(row);
             const state = ensureEditorState(row);
             state.mode = baseline.mode;
-            state.value = baseline.mode === "customize" ? baseline.value : normalizeValue(row, row.dataset?.inheritedValue || "");
+            state.value = baseline.mode === "customize" ? baseline.value : sourceValue(row, row.dataset.inheritedValue);
             state.editing = false;
             state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);

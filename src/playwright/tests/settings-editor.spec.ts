@@ -1373,6 +1373,76 @@ test('replacing a live link posts false without a live confirmation', async ({ p
     })]);
 });
 
+for (const [key, token, source, displayed, edited] of [
+    ['school_info_field_legend', 'setting-4', 'Primary school\r\ninformation', 'Primary schoolinformation', 'School'],
+    ['welcome_email_from_address', 'setting-15', '  staff@example.test  ', 'staff@example.test', 'branch@example.test'],
+    ['registration_uri', 'setting-16', '  https://example.test  ', 'https://example.test', 'https://branch.example.test']
+]) {
+    for (const baseline of ['customized', 'inherited', 'shared draft']) {
+        test(`${key} preserves the ${baseline} source through native input normalization`, async ({ page }) => {
+            const inherited = baseline === 'inherited';
+            const draft = baseline === 'shared draft';
+            const encoded = source.replace('\r\n', '&#xD;&#xA;');
+            const fixtureKey = key === 'school_info_field_legend' ? 'custom_heading' : key;
+            const index = markup.indexOf(`data-setting-key="${fixtureKey}"`);
+            const original = markup.slice(markup.lastIndexOf('<details', index), markup.indexOf('</details>', index));
+            const variant = original.replaceAll(fixtureKey, key)
+                .replace(/data-baseline-value="[^"]*"/, `data-baseline-value="${inherited ? '' : encoded}"`)
+                .replace(/data-inherited-value="[^"]*"/, `data-inherited-value="${inherited ? encoded : displayed}"`)
+                .replace('data-baseline-mode="customize"', `data-baseline-mode="${inherited ? 'inherit' : 'customize'}"`)
+                .replace('data-draft-change="false"', `data-draft-change="${draft}"`)
+                .replaceAll('Customized here', draft ? 'Shared draft' : inherited ? 'Inherited from Main Library' : 'Customized here')
+                .replace(/type="(text|email|url)" value="[^"]*"/, `type="$1" value="${encoded}"`);
+            await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: markup.replace(original, variant) }));
+            await page.reload();
+
+            const row = rowFor(page, key);
+            const input = row.locator('input.setting-value');
+            for (let pass = 0; pass < 2; pass++) {
+                await changeButton(row).click();
+                await expect(input).toHaveValue(displayed);
+                await applyButton(row).click();
+                await expect(dirtyRows(page)).toHaveCount(inherited ? 1 : 0);
+            }
+            if (inherited) {
+                await expectSingleUpsert(page, token, key, source, 'Customize here: ' + source.trim());
+            } else {
+                await expect(row.locator('.setting-value-binding')).toBeDisabled();
+                await applyLabel(page);
+                await expectSingleUpsert(page, 'setting-28', 'label.NameFirst', 'Given name', 'Given name');
+                await discardChanges(page, 1);
+            }
+
+            for (const value of [edited, '']) {
+                await changeButton(row).click();
+                await input.fill(value);
+                await expect(row).toHaveAttribute('data-edit-modified', 'true');
+                await applyButton(row).click();
+                await expectSingleUpsert(page, token, key, value, (inherited ? 'Customize here: ' : '') + (value || 'Blank'));
+            }
+        });
+    }
+}
+
+for (const [key, token, source, summary] of [
+    ['show_dl_ips', 'setting-18', '10.; 192.0.2.', '10.;192.0.2.'],
+    ['show_age_warning', 'setting-19', ' True ', 'Yes']
+]) {
+    test(`${key} keeps inherited spelling through Revert and repeated Apply`, async ({ page }) => {
+        const body = markup.replace(new RegExp(`(data-setting-key="${key}"[^>]*data-inherited-value=)"[^"]*"`), `$1"${source}"`);
+        await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body }));
+        await page.reload();
+        const row = rowFor(page, key);
+        await revertButton(row).click();
+        await page.locator('[data-revert-affirm]').click();
+        for (let pass = 0; pass < 2; pass++) {
+            await changeButton(row).click();
+            await applyButton(row).click();
+        }
+        await expectSingleUpsert(page, token, key, source, summary);
+    });
+}
+
 for (const [key, token, loaded, inherited, displayed] of [
     ['expiration_date_years', 'setting-30', '007', '+4', '4'],
     ['tax_rate', 'setting-17', '0.25', '1,000.25-', '-1000.25']
