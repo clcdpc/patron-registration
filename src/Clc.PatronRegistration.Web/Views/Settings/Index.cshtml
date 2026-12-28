@@ -207,18 +207,19 @@
     </details>}
 </section>
 }
-<form asp-action="DirectSave" method="post" id="settings-form"
-      data-html-preview-tags="@string.Join(",", SafeHtmlPolicy.AllowedTags)"
+<div id="settings-editor" data-html-preview-tags="@string.Join(",", SafeHtmlPolicy.AllowedTags)"
       data-html-preview-attributes="@string.Join(",", SafeHtmlPolicy.AllowedAttributes)"
       data-html-preview-schemes="@string.Join(",", SafeHtmlPolicy.AllowedSchemes)">
-    @Html.AntiForgeryToken()
-    <input type="hidden" name="OrganizationId" value="@Model.OrganizationId" />
-    <input type="hidden" name="FormCode" value="@Model.FormCode" />
-    <input type="hidden" name="ExpectedVersion" value="@Model.ScopeVersion" />
-    @if (Model.ActiveDraft is not null) {
-        <input type="hidden" name="ExpectedDraftId" value="@Model.ActiveDraft.DraftId" />
-        <input type="hidden" name="ExpectedDraftRevision" value="@Model.ActiveDraft.Revision" />
-    }
+    <form asp-action="DirectSave" method="post" id="settings-form">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="OrganizationId" value="@Model.OrganizationId" />
+        <input type="hidden" name="FormCode" value="@Model.FormCode" />
+        <input type="hidden" name="ExpectedVersion" value="@Model.ScopeVersion" />
+        @if (Model.ActiveDraft is not null) {
+            <input type="hidden" name="ExpectedDraftId" value="@Model.ActiveDraft.DraftId" />
+            <input type="hidden" name="ExpectedDraftRevision" value="@Model.ActiveDraft.Revision" />
+        }
+    </form>
     <p id="settings-status" class="validation-summary" role="alert" tabindex="-1" hidden></p>
 
     @foreach (var category in SettingCategoryPresentation.Ordered)
@@ -287,17 +288,17 @@
         <div class="settings-action-buttons">
             <button type="button" data-review-pending data-label-template="Review {count} {noun}">Review changes</button>
             @if (Model.ActiveDraft is not null) {
-                <button type="submit" class="settings-primary-action" formaction="@Url.Action("SaveToSharedDraft")" data-submit-kind="draft" data-label-template="Add {count} {noun} to shared draft">Add changes to shared draft</button>
-                <button type="submit" class="settings-secondary-action" data-label-template="Save {count} {noun} live instead" data-review-title="Save changes live" data-confirm-label="Save live">Save changes live instead</button>
+                <button type="submit" form="settings-form" class="settings-primary-action" formaction="@Url.Action("SaveToSharedDraft")" data-submit-kind="draft" data-label-template="Add {count} {noun} to shared draft">Add changes to shared draft</button>
+                <button type="submit" form="settings-form" class="settings-secondary-action" data-label-template="Save {count} {noun} live instead" data-review-title="Save changes live" data-confirm-label="Save live">Save changes live instead</button>
                 <small>Saving live applies only changes marked <strong>Unsaved in this browser</strong>. It does not publish or modify the existing shared draft.</small>
             } else {
-                <button type="submit" formaction="@Url.Action("SaveToSharedDraft")" data-submit-kind="draft" data-label-template="Save {count} {noun} to shared draft">Save changes to shared draft</button>
-                <button type="submit" data-label-template="Save {count} {noun} live" data-review-title="Save changes live" data-confirm-label="Save live">Save changes live</button>
+                <button type="submit" form="settings-form" formaction="@Url.Action("SaveToSharedDraft")" data-submit-kind="draft" data-label-template="Save {count} {noun} to shared draft">Save changes to shared draft</button>
+                <button type="submit" form="settings-form" data-label-template="Save {count} {noun} live" data-review-title="Save changes live" data-confirm-label="Save live">Save changes live</button>
             }
             <button type="button" data-discard-pending>Discard unsaved changes</button>
         </div>
     </div>
-</form>
+</div>
 
 <dialog id="save-confirm" aria-labelledby="save-confirm-title">
     <h2 id="save-confirm-title">Review changes</h2>

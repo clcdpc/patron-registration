@@ -87,6 +87,10 @@ public static class SettingValuePresentation
         }
         if (definition.ValueType == SettingValueType.Boolean && bool.TryParse(value, out var booleanValue))
         {
+            if (definition.Group == SettingGroup.Require)
+            {
+                return booleanValue ? "Required" : "Optional";
+            }
             return booleanValue ? "Yes" : "No";
         }
         return definition.ValueType is SettingValueType.LongString or SettingValueType.Html or SettingValueType.EmailTemplate ||

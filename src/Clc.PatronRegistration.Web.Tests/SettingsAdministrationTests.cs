@@ -598,6 +598,27 @@ public class SettingsAdministrationTests
     }
 
     [TestMethod]
+    public void BatchReview_SeparatesLiveResolutionFromSharedDraftValues()
+    {
+        var catalog = new SettingCatalog();
+        var label = catalog.All.Single(item => item.Key == "label.NameFirst");
+        var required = catalog.All.Single(item => item.Key == "require.EmailAddress");
+        var liveLabel = new ResolvedSetting(label.Key, "Legal first name", 12, "Branch", "", true, "Legal first name", false);
+        var liveRequired = new ResolvedSetting(required.Key, "true", 12, "Branch", "", true, "true", false);
+        var upsert = new SettingRowViewModel("label", label, liveLabel, "First name", DraftOperation.Upsert, 7);
+        var removal = new SettingRowViewModel("required", required, liveRequired, null, DraftOperation.RemoveOverride, 7,
+            InheritedValue: "false", HasInheritedValue: true, InheritedSourceDescription: "Main Library");
+
+        Assert.AreEqual("Legal first name", SettingReviewPresentation.Live(upsert));
+        Assert.AreEqual("First name", SettingReviewPresentation.Proposed(upsert));
+        Assert.AreEqual("Required", SettingReviewPresentation.Live(removal));
+        Assert.AreEqual("use Optional from Main Library", SettingReviewPresentation.Proposed(removal));
+
+        var inherited = new ResolvedSetting(label.Key, "", 1, "Library", "", false, null, false);
+        Assert.AreEqual("Blank · inherited from Main Library", SettingReviewPresentation.Live(upsert with { Resolution = inherited, SourceDescription = "Main Library" }));
+    }
+
+    [TestMethod]
     public void SettingValuePresentation_UsesSafeTypeSpecificSummaries()
     {
         var longText = new SettingDefinition("long", "Long", "Long", SettingValueType.LongString);
@@ -1890,10 +1911,9 @@ public class SettingsAdministrationTests
         StringAssert.Contains(partial, "<label class=\"visually-hidden\" for=\"@inputId\"");
         Assert.IsFalse(partial.Contains("setting-value-panel", StringComparison.Ordinal));
         StringAssert.Contains(partial, "class=\"setting-revert\"");
-        StringAssert.Contains(partial, "data-image-local-value=");
-        StringAssert.Contains(partial, "data-image-local-missing=");
-        StringAssert.Contains(partial, "data-image-local-preview-url=");
-        StringAssert.Contains(partial, "data-image-local-file-name=");
+        StringAssert.Contains(partial, "data-image-idle-file-name=");
+        StringAssert.Contains(partial, "data-image-idle-preview-url=");
+        StringAssert.Contains(partial, "data-image-idle-missing=");
         StringAssert.Contains(partial, "data-html-capable=");
         StringAssert.Contains(partial, "title=\"@drawerSummary\">@drawerSummary");
         Assert.IsFalse(partial.Contains("Html.Raw", StringComparison.Ordinal));
@@ -1947,7 +1967,12 @@ public class SettingsAdministrationTests
         StringAssert.Contains(script, "function initializeStandardRow(row, settingsForm)");
         StringAssert.Contains(script, "data.htmlPreviewTags");
         Assert.IsFalse(script.Contains("previewHtmlAllowedTags", StringComparison.Ordinal));
-        StringAssert.Contains(script, "function disableDirtyMutations()");
+        StringAssert.Contains(batch, "data-live-summary=\"@SettingReviewPresentation.Live(Model)\"");
+        foreach (var row in new[] { partial, batch })
+        {
+            StringAssert.Contains(row, "form=\"settings-form\" name=\"Changes.Index\"");
+            StringAssert.Contains(row, "form=\"settings-form\" formaction=\"@Url.Action(\"RemoveDraftChange\"");
+        }
         StringAssert.Contains(script, "submitter?.dataset?.submitKind === \"draft\"");
     }
 
@@ -1964,7 +1989,6 @@ public class SettingsAdministrationTests
         StringAssert.Contains(script, "image-pending-file-name");
         StringAssert.Contains(script, "Use inherited image");
         StringAssert.Contains(partial, "data-image-inherited-missing=");
-        StringAssert.Contains(script, "operationName = imageState.mode === \"inherit\" ? \"RemoveOverride\" : \"Upsert\"");
         StringAssert.Contains(script, "Replacement entered");
         StringAssert.Contains(script, "summary.textContent = text");
         StringAssert.Contains(script, "compactSourcePreview");

@@ -104,20 +104,15 @@
          data-has-inherited="@Model.HasInheritedValue.ToString().ToLowerInvariant()"
          data-baseline-mode="@baselineMode"
          data-baseline-value="@(definition.IsSensitive ? string.Empty : baselineValue)"
-         data-image-local-value="@(isImage && resolution.OwnsOverride ? resolution.CurrentOverrideValue ?? string.Empty : string.Empty)"
-         data-image-local-missing="@((isImage && resolution.OwnsOverride && Model.EffectiveAssetMissing).ToString().ToLowerInvariant())"
-         data-image-local-preview-url="@(isImage && resolution.OwnsOverride ? Model.EffectiveAsset?.PreviewUrl ?? string.Empty : string.Empty)"
-         data-image-local-file-name="@(isImage && resolution.OwnsOverride ? Model.EffectiveAsset?.FileName ?? string.Empty : string.Empty)"
-         data-image-has-inherited="@Model.HasInheritedValue.ToString().ToLowerInvariant()"
          data-image-inherited-missing="@Model.InheritedAssetMissing.ToString().ToLowerInvariant()"
          data-image-inherited-preview-url="@(Model.InheritedAsset?.PreviewUrl ?? string.Empty)"
          data-image-inherited-file-name="@(Model.InheritedAsset?.FileName ?? string.Empty)"
          data-image-idle-missing="@idleAssetMissing.ToString().ToLowerInvariant()"
          data-image-idle-preview-url="@(idleAsset?.PreviewUrl ?? string.Empty)"
          data-image-idle-file-name="@(idleAsset?.FileName ?? string.Empty)">
-    <input class="change-index" type="hidden" name="Changes.Index" value="@token" disabled />
-    <input class="change-key" type="hidden" name="Changes[@token].Key" value="@definition.Key" disabled />
-    <input id="@operationId" class="operation" type="hidden" name="Changes[@token].Operation" value="@baselineOperation" disabled />
+    <input class="change-index" type="hidden" form="settings-form" name="Changes.Index" value="@token" disabled />
+    <input class="change-key" type="hidden" form="settings-form" name="Changes[@token].Key" value="@definition.Key" disabled />
+    <input id="@operationId" class="operation" type="hidden" form="settings-form" name="Changes[@token].Operation" value="@baselineOperation" disabled />
 
     <summary>
         <span class="setting-summary-content">
@@ -187,16 +182,16 @@
                 <div class="image-setting" aria-labelledby="@inputId-label">
                     <span id="@inputId-label" class="visually-hidden">@definition.DisplayName controls</span>
                     <div class="image-card image-pending image-browser-pending" data-image-pending hidden>
-                        <strong class="image-pending-heading">Unsaved image change</strong>
-                        <img class="setting-image-preview image-pending-preview" alt="Unsaved image change" />
+                        <strong class="image-pending-heading">Selected image</strong>
+                        <img class="setting-image-preview image-pending-preview" alt="Selected image" />
                         <small class="image-pending-file-name"></small>
                         <p class="image-upload-status" role="status" aria-live="polite"></p>
-                        <div class="image-pending-actions"><button type="button" class="image-choose-another">Choose another image</button></div>
                     </div>
                     <div class="image-actions">
-                        <input id="@inputId-file" class="image-file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose a header image" aria-describedby="@validationErrorId" data-upload-url="@Url.Action("UploadHeaderImageAsset", "Settings")" disabled />
+                        <button type="button" class="image-choose-another">Choose image</button>
+                        <input id="@inputId-file" class="image-file" type="file" hidden accept="image/png,image/jpeg,image/webp" aria-label="Choose a header image" aria-describedby="@validationErrorId" data-upload-url="@Url.Action("UploadHeaderImageAsset", "Settings")" disabled />
                     </div>
-                    <input id="@inputId" class="setting-value setting-value-binding" name="Changes[@token].Value" type="hidden" value="@(definition.IsSensitive || baselineMode != "customize" ? string.Empty : editorValue)" disabled />
+                    <input id="@inputId" class="setting-value setting-value-binding" form="settings-form" name="Changes[@token].Value" type="hidden" value="@(definition.IsSensitive || baselineMode != "customize" ? string.Empty : editorValue)" disabled />
                     <small>PNG, JPEG, or WebP only; maximum size 2 MB. The image is uploaded when selected, then saved with the page changes.</small>
                 </div>
             }
@@ -271,14 +266,14 @@
                             <small class="blank-inheritance-note">Blank will override the inherited value. Use Revert to inherited value to remove this customization.</small>
                         }
                     </div>
-                    <input class="setting-value-binding" name="Changes[@token].Value" type="hidden" value="@(definition.IsSensitive ? string.Empty : editorValue)" disabled />
+                    <input class="setting-value-binding" form="settings-form" name="Changes[@token].Value" type="hidden" value="@(definition.IsSensitive ? string.Empty : editorValue)" disabled />
                 </div>
             }
         </div>
 
         @if (hasDraftOperation && Model.DraftId.HasValue)
         {
-            <button type="submit" formaction="@Url.Action("RemoveDraftChange", new { draftId = Model.DraftId })" name="settingKey" value="@definition.Key" data-submit-kind="guarded" formnovalidate>Remove shared draft change</button>
+            <button type="submit" form="settings-form" formaction="@Url.Action("RemoveDraftChange", new { draftId = Model.DraftId })" name="settingKey" value="@definition.Key" data-submit-kind="guarded" formnovalidate>Remove shared draft change</button>
         }
         <details class="technical-details"><summary>Technical details</summary><p>Setting key: <code>@definition.Key</code></p></details>
     </div>

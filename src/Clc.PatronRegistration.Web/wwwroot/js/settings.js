@@ -1,9 +1,10 @@
 (() => {
     const search = document.querySelector("#setting-search");
     const searchStatus = document.querySelector("#search-status");
+    const editor = document.querySelector("#settings-editor");
     const form = document.querySelector("#settings-form");
     const htmlPreviewPolicy = (() => {
-        const data = form?.dataset;
+        const data = editor?.dataset;
         const values = (value) => String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
         if (!data?.htmlPreviewTags || !data.htmlPreviewAttributes || !data.htmlPreviewSchemes) return null;
         const tags = values(data.htmlPreviewTags);
@@ -19,12 +20,9 @@
     const imageUploadBlockedMessage = "Wait for the image upload to finish or choose another state before continuing.";
     const settingsUiStateStorageKey = "patron-registration.settings-admin.ui-state";
     const restoredSettingRows = new Set();
-    let navigationGuard = null;
-    let submitting = false;
-    let pendingAction = null;
-    let reviewSubmitter = null;
-    let approvedForm = null;
-    let approvedInvalidHandler = null;
+    let saveEvent = null;
+    let pendingNavigation = null;
+    let confirmedSubmission = null;
     const unsavedDialog = document.querySelector("#unsaved-changes-dialog");
     const editCancelDialog = document.querySelector("#edit-cancel-dialog");
     const livePreviewDialog = document.querySelector("#live-preview-confirm");
@@ -111,11 +109,11 @@
         if (formCodeScope) formCodeScope.dataset.committedValue = formCodeScope.value;
         organizationScope?.addEventListener("change", () => {
             const action = () => { if (formCodeScope) formCodeScope.disabled = true; contextForm.requestSubmit(); };
-            navigationGuard ? navigationGuard(action, organizationScope) : action();
+            navigationGuard(action, organizationScope);
         });
         formCodeScope?.addEventListener("change", () => {
             const action = () => contextForm.requestSubmit();
-            navigationGuard ? navigationGuard(action, formCodeScope) : action();
+            navigationGuard(action, formCodeScope);
         });
     }
 
@@ -164,7 +162,12 @@
         if (controls(row, "[data-ip-prefix-editor]")) return ipPrefixValue(row);
         const booleans = booleanValueControls(row);
         if (booleans.length) return booleans.find((control) => control.checked)?.dataset?.value || booleans.find((control) => control.checked)?.value || "false";
-        return valueControls(row)[0]?.value ?? controls(row, ".setting-value-binding")?.value ?? "";
+        const value = valueControls(row)[0]?.value ?? "";
+        if (row.dataset.valueType === "enumeration") {
+            const applied = ensureEditorState(row).value;
+            if (value.toLowerCase() === applied.toLowerCase()) return applied;
+        }
+        return value;
     }
 
     function setEditorValue(row, value) {
@@ -186,7 +189,9 @@
         }
         const control = valueControls(row)[0];
         if (!control) return;
-        control.value = value === null || value === undefined ? "" : String(value);
+        if (row.dataset.valueType === "enumeration") {
+            control.value = [...control.options].find(option => option.value.toLowerCase() === normalized.toLowerCase())?.value ?? normalized;
+        } else control.value = normalized;
     }
 
     function ensureEditorState(row) {
@@ -196,8 +201,6 @@
             mode: baseline.mode,
             value: baseline.mode === "customize" ? baseline.value : normalizeValue(row, row?.dataset?.inheritedValue || ""),
             editing: false,
-            editEntryValue: null,
-            editValue: null,
             editModified: false
         };
         return row._settingsEditorState;
@@ -390,6 +393,10 @@
         }
     }
 
+    function focusAfterEdit(row) {
+        (row.hidden ? statusFilter || search : controls(row, ".setting-change"))?.focus?.();
+    }
+
     function closeEditCancelDialog(discard = false) {
         if (!editCancelDialog) return;
         const row = editCancelDialog._row;
@@ -401,7 +408,7 @@
         editCancelDialog._discardEdit = null;
         if (discard) discardEdit?.();
         else (row?.dataset?.editing === "true"
-            ? controls(row, ".setting-value:not(.setting-value-binding)") || controls(row, ".ip-prefix-input") || controls(row, ".image-file")
+            ? controls(row, ".setting-value:not(.setting-value-binding)") || controls(row, ".ip-prefix-input") || controls(row, ".image-choose-another")
             : trigger)?.focus?.();
     }
 
@@ -502,7 +509,7 @@
         if (revertDialog.open) revertDialog.close();
         if (confirm && row?._applyRevert) {
             row._applyRevert();
-            controls(row, ".setting-change")?.focus?.();
+            focusAfterEdit(row);
         } else {
             trigger?.focus?.();
         }
@@ -510,7 +517,7 @@
         revertDialog._trigger = null;
     }
 
-    function updatePendingActions(settingsForm = form) {
+    function updatePendingActions(settingsForm = editor) {
         if (!settingsForm) return;
         const actions = settingsForm.querySelector?.(".settings-actions");
         if (!actions) return;
@@ -524,7 +531,7 @@
         if (statusFilter?.value === "unsaved") applyFilters();
     }
 
-    function updateStandardRow(row, settingsForm = form, options = {}) {
+    function updateStandardRow(row, settingsForm = editor, options = {}) {
         const state = proposedState(row);
         const baseline = baselineState(row);
         const dirty = !sameState(row, state, baseline);
@@ -562,7 +569,7 @@
         return dirty;
     }
 
-    function syncBlockingStatus(settingsForm = form, status = statusRegion) {
+    function syncBlockingStatus(settingsForm = editor, status = statusRegion) {
         if (!status) return;
         if (hasImageUpload(settingsForm)) {
             status.textContent = imageUploadBlockedMessage;
@@ -594,8 +601,8 @@
         function updateEditBuffer() {
             const state = ensureEditorState(row);
             if (!state.editing) return;
-            state.editValue = editorValue(row);
-            state.editModified = normalizeValue(row, state.editValue) !== normalizeValue(row, state.editEntryValue);
+            const initial = row.dataset.sensitive === "true" ? "" : state.value;
+            state.editModified = normalizeValue(row, editorValue(row)) !== initial;
             updateEditorAvailability(row, state);
         }
 
@@ -603,8 +610,6 @@
             const state = ensureEditorState(row);
             if (state.editing) return;
             state.editing = true;
-            state.editEntryValue = state.value;
-            state.editValue = row.dataset?.sensitive === "true" ? "" : state.value;
             state.editModified = false;
             if (row.dataset?.sensitive === "true") {
                 setEditorValue(row, "");
@@ -625,13 +630,11 @@
             const state = ensureEditorState(row);
             if (!state.editing) return;
             state.editing = false;
-            state.editEntryValue = null;
-            state.editValue = null;
             state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             else setEditorValue(row, state.value);
             updateStandardRow(row, settingsForm);
-            change?.focus?.();
+            focusAfterEdit(row);
         }
 
         function applyEdit() {
@@ -645,13 +648,11 @@
             state.mode = "customize";
             state.value = value;
             state.editing = false;
-            state.editEntryValue = null;
-            state.editValue = null;
             state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             else setEditorValue(row, state.value);
             updateStandardRow(row, settingsForm);
-            change?.focus?.();
+            focusAfterEdit(row);
             return true;
         }
 
@@ -663,8 +664,6 @@
             state.mode = "inherit";
             state.value = row.dataset?.sensitive === "true" ? "" : normalizeValue(row, row.dataset?.inheritedValue || "");
             state.editing = false;
-            state.editEntryValue = null;
-            state.editValue = null;
             state.editModified = false;
             setEditorValue(row, state.value);
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
@@ -731,23 +730,16 @@
             state.mode = baseline.mode;
             state.value = baseline.mode === "customize" ? baseline.value : normalizeValue(row, row.dataset?.inheritedValue || "");
             state.editing = false;
-            state.editEntryValue = null;
-            state.editValue = null;
             state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             else setEditorValue(row, state.value);
-            if (controls(row, "[data-ip-prefix-editor]")) {
-                const desiredValues = state.value ? state.value.split(";") : [""];
-                controlsAll(row, ".ip-prefix-row").forEach((prefixRow) => prefixRow.remove());
-                desiredValues.forEach((prefix) => prefixEditor?.insertBefore(createPrefixRow(prefix), addPrefix));
-            }
             updateStandardRow(row, settingsForm, options);
         };
         updateStandardRow(row, settingsForm);
     }
 
     function initializeImageRow(row, settingsForm) {
-        const activeForm = settingsForm || form;
+        const activeForm = settingsForm || editor;
         const chooseAnother = controls(row, ".image-choose-another");
         const change = controls(row, ".setting-change");
         const apply = controls(row, ".setting-apply");
@@ -758,66 +750,29 @@
         const pendingPreview = controls(pending, ".image-pending-preview") || controls(pending, "img");
         const pendingFileName = controls(pending, ".image-pending-file-name");
         const uploadStatus = controls(pending, ".image-upload-status");
-        const operation = controls(row, ".operation");
-        const binding = controls(row, ".setting-value-binding") || controls(row, ".setting-value");
         const summary = controls(row, ".summary-value");
         const rowStatus = controls(row, ".setting-status > span") || controls(row, ".setting-status");
         const scopeStatus = controls(row, ".setting-scope-status");
         const idleSurface = controls(row, "[data-idle-surface]");
         const editorSurface = controls(row, "[data-editor-surface]");
-        const baseline = baselineState(row);
         const clean = { summary: summary?.textContent || "", title: summary?.getAttribute?.("title"), status: rowStatus?.textContent || "" };
-        const imageState = {
-            mode: baseline.mode,
-            value: baseline.mode === "customize" ? baseline.value : "",
-            fileName: baseline.mode === "customize" ? row.dataset.imageIdleFileName || "" : "",
-            previewUrl: baseline.mode === "customize" ? row.dataset.imageIdlePreviewUrl || "" : "",
-            missing: baseline.mode === "customize" && row.dataset.imageIdleMissing === "true",
-            baselineFileName: baseline.mode === "customize" ? row.dataset.imageIdleFileName || "" : "",
-            baselinePreviewUrl: baseline.mode === "customize" ? row.dataset.imageIdlePreviewUrl || "" : "",
-            baselineMissing: baseline.mode === "customize" && row.dataset.imageIdleMissing === "true",
-            editing: false,
-            editValue: null,
-            editModified: false,
-            editFileName: "",
-            editPreviewUrl: "",
-            editObjectUrl: null,
-            appliedObjectUrl: null,
-            uploadFallback: null,
-            message: "",
-            error: false,
-            uploadPromise: null,
-            requestVersion: 0
+        const baseline = {
+            ...baselineState(row),
+            fileName: row.dataset.imageIdleFileName,
+            previewUrl: row.dataset.imageIdlePreviewUrl,
+            missing: row.dataset.imageIdleMissing === "true"
         };
+        let applied = baseline;
+        let editing = false;
+        let staged = null;
+        let upload = null;
+        let uploadError = "";
 
-        function revokeEditObjectUrl() {
-            if (imageState.editObjectUrl && globalThis.URL?.revokeObjectURL) globalThis.URL.revokeObjectURL(imageState.editObjectUrl);
-            imageState.editObjectUrl = null;
+        function releasePreview(image) {
+            if (image?.previewUrl?.startsWith("blob:")) globalThis.URL.revokeObjectURL(image.previewUrl);
         }
 
-        function revokeAppliedObjectUrl() {
-            if (imageState.appliedObjectUrl && globalThis.URL?.revokeObjectURL) globalThis.URL.revokeObjectURL(imageState.appliedObjectUrl);
-            imageState.appliedObjectUrl = null;
-        }
-
-        function clearEditResources() {
-            revokeEditObjectUrl();
-            const fallbackObjectUrl = imageState.uploadFallback?.objectUrl;
-            imageState.uploadFallback = null;
-            if (fallbackObjectUrl && globalThis.URL?.revokeObjectURL) globalThis.URL.revokeObjectURL(fallbackObjectUrl);
-            imageState.editValue = null;
-            imageState.editFileName = "";
-            imageState.editPreviewUrl = "";
-            imageState.message = "";
-            imageState.error = false;
-        }
-
-        function currentImageState() {
-            const operationName = imageState.mode === "inherit" ? "RemoveOverride" : "Upsert";
-            return { mode: imageState.mode, operation: operationName, value: operationName === "Upsert" ? String(imageState.value || "") : "" };
-        }
-
-        row._settingsProposedState = currentImageState;
+        row._settingsProposedState = () => applied;
 
         function renderImageIdle() {
             const card = controls(idleSurface, "[data-idle-image-card]");
@@ -825,11 +780,11 @@
             const preview = controls(card, "[data-idle-image-preview]");
             const file = controls(card, "[data-idle-image-file]");
             const message = controls(card, "[data-idle-image-message]");
-            const inherited = imageState.mode === "inherit";
+            const inherited = applied.mode === "inherit";
             const hasInherited = row.dataset.hasInherited === "true";
-            const previewUrl = inherited ? row.dataset.imageInheritedPreviewUrl : imageState.previewUrl;
-            const fileName = inherited ? row.dataset.imageInheritedFileName : imageState.fileName;
-            const missing = inherited ? row.dataset.imageInheritedMissing === "true" : imageState.missing;
+            const previewUrl = inherited ? row.dataset.imageInheritedPreviewUrl : applied.previewUrl;
+            const fileName = inherited ? row.dataset.imageInheritedFileName : applied.fileName;
+            const missing = inherited ? row.dataset.imageInheritedMissing === "true" : applied.missing;
             const messageText = inherited
                 ? missing ? "The inherited uploaded image is missing." : hasInherited ? "Use inherited image." : "No image will be configured."
                 : missing ? "The configured uploaded image is missing." : hasInherited ? "No image configured." : "Not configured";
@@ -847,184 +802,90 @@
 
         function renderPending() {
             if (!pending) return;
-            const hasPending = Boolean(imageState.error || imageState.editFileName || imageState.editPreviewUrl || imageState.editValue);
-            pending.hidden = !hasPending;
+            const selection = upload || staged;
+            pending.hidden = !selection && !uploadError;
             if (pendingPreview) {
-                pendingPreview.hidden = !imageState.editPreviewUrl;
-                if (imageState.editPreviewUrl) pendingPreview.src = imageState.editPreviewUrl;
+                pendingPreview.hidden = !selection?.previewUrl;
+                if (selection?.previewUrl) pendingPreview.src = selection.previewUrl;
                 else pendingPreview.removeAttribute?.("src");
             }
-            if (pendingFileName) pendingFileName.textContent = imageState.editFileName;
+            if (pendingFileName) pendingFileName.textContent = selection?.fileName || "";
             if (uploadStatus) {
-                uploadStatus.textContent = imageState.message;
-                uploadStatus.classList?.toggle?.("image-upload-error", imageState.error);
+                uploadStatus.textContent = upload ? "Uploading image…" : uploadError || (staged ? `${staged.fileName} is ready to save.` : "");
+                uploadStatus.classList?.toggle?.("image-upload-error", Boolean(uploadError));
             }
-            if (chooseAnother) chooseAnother.hidden = !imageState.editing;
+            if (chooseAnother) chooseAnother.textContent = selection ? "Choose another image" : "Choose image";
         }
 
         function renderImage(options = {}) {
-            const state = currentImageState();
+            const state = applied;
             const dirty = !sameState(row, state, baseline);
             row.dataset.dirty = dirty.toString();
-            row.dataset.editing = imageState.editing ? "true" : "false";
-            row.dataset.editModified = imageState.editModified ? "true" : "false";
-            if (idleSurface) idleSurface.hidden = imageState.editing;
-            if (editorSurface) editorSurface.hidden = !imageState.editing;
+            row.dataset.editing = editing ? "true" : "false";
+            row.dataset.editModified = upload || staged || uploadError ? "true" : "false";
+            if (upload) row.dataset.imageUploading = "true";
+            else delete row.dataset.imageUploading;
+            if (idleSurface) idleSurface.hidden = editing;
+            if (editorSurface) editorSurface.hidden = !editing;
             renderImageIdle();
-            if (imageFile) imageFile.disabled = !imageState.editing;
-            if (operation) operation.value = state.operation;
+            if (imageFile) imageFile.disabled = !editing;
             setBindingEnabled(row, dirty, state);
             if (dirty) {
                 const pendingText = state.operation === "RemoveOverride"
                     ? (row.dataset.hasInherited === "true" ? "Use inherited image" : "Remove customization")
-                    : imageState.fileName || "new image";
+                    : applied.fileName || "new image";
                 if (summary) { summary.textContent = `Unsaved: ${pendingText}`; summary.setAttribute?.("title", summary.textContent); }
                 if (rowStatus) rowStatus.textContent = "Unsaved in this browser";
             } else {
                 if (summary) { summary.textContent = clean.summary; clean.title === null ? summary.removeAttribute?.("title") : summary.setAttribute?.("title", clean.title); }
                 if (rowStatus) rowStatus.textContent = clean.status;
             }
-            if (scopeStatus) scopeStatus.textContent = imageState.editing ? "Editing" : dirty ? "Unsaved in this browser" : clean.status;
-            if (change) change.hidden = imageState.editing;
-            if (apply) apply.hidden = !imageState.editing;
-            if (cancel) cancel.hidden = !imageState.editing;
-            if (revert) revert.hidden = imageState.editing || !(state.mode === "customize" && (baseline.mode === "customize" || dirty));
+            if (scopeStatus) scopeStatus.textContent = editing ? "Editing" : dirty ? "Unsaved in this browser" : clean.status;
+            if (change) change.hidden = editing;
+            if (apply) apply.hidden = !editing;
+            if (cancel) cancel.hidden = !editing;
+            if (revert) revert.hidden = editing || !(state.mode === "customize" && (baseline.mode === "customize" || dirty));
             if (options.updateActions !== false) updatePendingActions(activeForm);
             syncBlockingStatus(activeForm);
             renderPending();
         }
 
-        function discardImageEdit() {
-            imageState.requestVersion++;
-            imageState.uploadPromise = null;
-            delete row.dataset.imageUploading;
-            if (imageFile) imageFile.value = "";
-            clearEditResources();
-            imageState.editing = false;
-            imageState.editModified = false;
-            if (binding) binding.value = imageState.value;
-            renderImage();
-            change?.focus?.();
+        function finishEdit(next, options) {
+            if (applied !== next) releasePreview(applied);
+            if (staged !== next) releasePreview(staged);
+            releasePreview(upload);
+            applied = next;
+            upload = staged = null;
+            uploadError = "";
+            editing = false;
+            renderImage(options);
         }
 
         function beginImageEdit() {
-            if (imageState.editing) return;
-            imageState.editing = true;
-            imageState.editValue = imageState.mode === "customize" ? imageState.value : "";
-            imageState.editFileName = "";
-            imageState.editPreviewUrl = "";
-            imageState.message = "";
-            imageState.error = false;
-            imageState.editModified = false;
+            if (editing) return;
+            editing = true;
             renderImage();
+            chooseAnother?.focus?.();
             imageFile?.click?.();
         }
 
         function applyImageEdit() {
-            if (!imageState.editing) return false;
-            if (imageState.uploadPromise) {
-                if (uploadStatus) uploadStatus.textContent = imageUploadBlockedMessage;
-                return false;
-            }
-            if (imageState.error) return false;
-            if (imageState.editValue) {
-                const replacesPreview = Boolean(imageState.editPreviewUrl || imageState.editObjectUrl);
-                const nextPreviewUrl = imageState.editPreviewUrl || imageState.previewUrl;
-                const nextObjectUrl = imageState.editObjectUrl;
-                if (replacesPreview) {
-                    revokeAppliedObjectUrl();
-                    imageState.appliedObjectUrl = nextObjectUrl;
-                    imageState.editObjectUrl = null;
-                }
-                imageState.mode = "customize";
-                imageState.value = String(imageState.editValue);
-                imageState.fileName = imageState.editFileName || imageState.fileName || "Uploaded image";
-                imageState.previewUrl = nextPreviewUrl;
-                imageState.missing = false;
-                row.dataset.imageIdleFileName = imageState.fileName;
-                row.dataset.imageIdlePreviewUrl = imageState.previewUrl;
-                row.dataset.imageIdleMissing = "false";
-                row.dataset.imageAppliedFileName = imageState.fileName;
-            }
-            if (binding) binding.value = imageState.mode === "customize" ? imageState.value : "";
-            imageState.requestVersion++;
-            delete row.dataset.imageUploading;
-            if (imageFile) imageFile.value = "";
-            clearEditResources();
-            imageState.editing = false;
-            imageState.editModified = false;
-            renderImage();
-            change?.focus?.();
-            return true;
+            if (!editing || upload || (uploadError && !staged)) return;
+            finishEdit(staged || applied);
+            focusAfterEdit(row);
         }
 
-        function restoreBaseline(options = {}) {
-            imageState.requestVersion++;
-            imageState.uploadPromise = null;
-            delete row.dataset.imageUploading;
-            if (imageFile) imageFile.value = "";
-            revokeAppliedObjectUrl();
-            clearEditResources();
-            imageState.mode = baseline.mode;
-            imageState.value = baseline.mode === "customize" ? baseline.value : "";
-            imageState.fileName = baseline.mode === "customize" ? imageState.baselineFileName : "";
-            imageState.previewUrl = baseline.mode === "customize" ? imageState.baselinePreviewUrl : "";
-            imageState.missing = baseline.mode === "customize" && imageState.baselineMissing;
-            row.dataset.imageIdleFileName = imageState.baselineFileName;
-            row.dataset.imageIdlePreviewUrl = imageState.baselinePreviewUrl;
-            row.dataset.imageIdleMissing = imageState.baselineMissing ? "true" : "false";
-            row.dataset.imageAppliedFileName = imageState.fileName;
-            imageState.editing = false;
-            imageState.editModified = false;
-            if (binding) binding.value = imageState.mode === "customize" ? imageState.value : "";
-            renderImage(options);
-        }
-
-        function revertImage() {
-            imageState.requestVersion++;
-            imageState.uploadPromise = null;
-            delete row.dataset.imageUploading;
-            if (imageFile) imageFile.value = "";
-            revokeAppliedObjectUrl();
-            clearEditResources();
-            imageState.mode = "inherit";
-            imageState.value = "";
-            imageState.fileName = "";
-            imageState.previewUrl = "";
-            imageState.missing = false;
-            imageState.editing = false;
-            imageState.editModified = false;
-            if (binding) binding.value = "";
-            renderImage();
-        }
-
-        function setUploadPending(assetId, fileName, previewUrl) {
-            delete row.dataset.imageUploading;
-            imageState.editValue = String(assetId);
-            imageState.editFileName = fileName;
-            imageState.editPreviewUrl = previewUrl;
-            imageState.message = `${fileName} is ready to save.`;
-            imageState.error = false;
-            imageState.editModified = true;
-            renderImage();
+        function discardImageEdit() {
+            finishEdit(applied);
+            focusAfterEdit(row);
         }
 
         async function uploadImage(file) {
-            if (!imageFile?.dataset.uploadUrl || !file) return false;
-            imageState.requestVersion++;
-            const requestVersion = imageState.requestVersion;
-            imageState.uploadFallback = imageState.editValue
-                ? { value: imageState.editValue, fileName: imageState.editFileName, previewUrl: imageState.editPreviewUrl, objectUrl: imageState.editObjectUrl }
-                : null;
-            imageState.editObjectUrl = null;
-            imageState.editFileName = file.name;
-            imageState.editPreviewUrl = globalThis.URL?.createObjectURL?.(file) || "";
-            imageState.editObjectUrl = imageState.editPreviewUrl || null;
-            imageState.editValue = null;
-            imageState.message = "Uploading image…";
-            imageState.error = false;
-            imageState.editModified = true;
-            row.dataset.imageUploading = "true";
+            if (!editing || !imageFile?.dataset.uploadUrl || !file) return;
+            releasePreview(upload);
+            const request = { fileName: file.name, previewUrl: globalThis.URL?.createObjectURL?.(file) || "" };
+            upload = request;
+            uploadError = "";
             renderImage();
 
             const payload = new FormData();
@@ -1035,49 +896,35 @@
             if (token) payload.append("__RequestVerificationToken", token.value);
             if (organization) payload.append("organizationId", organization.value);
             if (formCode) payload.append("formCode", formCode.value);
-            imageState.uploadPromise = fetch(imageFile.dataset.uploadUrl, { method: "POST", body: payload })
-                .then(async (response) => {
-                    if (requestVersion !== imageState.requestVersion) return false;
-                    let result = null;
-                    try { result = await response.json(); } catch { /* use generic response error */ }
-                    if (requestVersion !== imageState.requestVersion) return false;
-                    const assetId = Number(result?.assetId);
-                    if (!response.ok || !Number.isInteger(assetId) || assetId <= 0) throw new Error(result?.error || "The image could not be uploaded.");
-                    const safeFileName = result.fileName || file.name;
-                    const previewUrl = result.previewUrl || imageState.editPreviewUrl;
-                    if (result.previewUrl) revokeEditObjectUrl();
-                    const fallbackObjectUrl = imageState.uploadFallback?.objectUrl;
-                    if (fallbackObjectUrl && globalThis.URL?.revokeObjectURL) globalThis.URL.revokeObjectURL(fallbackObjectUrl);
-                    imageState.uploadFallback = null;
-                    setUploadPending(assetId, safeFileName, previewUrl);
-                    return true;
-                })
-                .catch((error) => {
-                    if (requestVersion !== imageState.requestVersion) return false;
-                    delete row.dataset.imageUploading;
-                    const previous = imageState.uploadFallback;
-                    revokeEditObjectUrl();
-                    imageState.uploadFallback = null;
-                    imageState.editValue = previous?.value || null;
-                    imageState.editFileName = previous?.fileName || "";
-                    imageState.editPreviewUrl = previous?.previewUrl || "";
-                    imageState.editObjectUrl = previous?.objectUrl || null;
-                    imageState.message = previous
-                        ? `The replacement could not be uploaded; ${previous.fileName || "the previous image change"} remains selected.`
-                        : error.message || "The image could not be uploaded.";
-                    imageState.error = !previous;
-                    imageState.editModified = true;
-                    renderImage();
-                    return false;
-                })
-                .finally(() => { if (requestVersion === imageState.requestVersion) imageState.uploadPromise = null; });
-            return imageState.uploadPromise;
+            try {
+                const response = await fetch(imageFile.dataset.uploadUrl, { method: "POST", body: payload });
+                if (upload !== request) return;
+                const result = await response.json().catch(() => null);
+                if (upload !== request) return;
+                const assetId = Number(result?.assetId);
+                if (!response.ok || !Number.isInteger(assetId) || assetId <= 0) throw new Error(result?.error || "The image could not be uploaded.");
+
+                releasePreview(staged);
+                if (result.previewUrl) releasePreview(request);
+                staged = {
+                    mode: "customize", operation: "Upsert", value: String(assetId),
+                    fileName: result.fileName || file.name, previewUrl: result.previewUrl || request.previewUrl
+                };
+            } catch (error) {
+                if (upload !== request) return;
+                releasePreview(request);
+                uploadError = staged
+                    ? `The replacement could not be uploaded; ${staged.fileName} remains selected.`
+                    : error.message || "The image could not be uploaded.";
+            }
+            upload = null;
+            renderImage();
         }
 
         change?.addEventListener("click", beginImageEdit);
         apply?.addEventListener("click", applyImageEdit);
         cancel?.addEventListener("click", () => openEditCancelDialog(row, cancel, discardImageEdit));
-        row._applyRevert = revertImage;
+        row._applyRevert = () => finishEdit({ mode: "inherit", operation: "RemoveOverride", value: "" });
         revert?.addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
         chooseAnother?.addEventListener("click", () => imageFile?.click?.());
         imageFile?.addEventListener("change", () => {
@@ -1085,7 +932,7 @@
             imageFile.value = "";
             if (selected) uploadImage(selected);
         });
-        row._discardPendingChange = (options = {}) => restoreBaseline(options);
+        row._discardPendingChange = options => finishEdit(baseline, options);
         renderImage();
     }
 
@@ -1095,17 +942,17 @@
         else initializeStandardRow(row, settingsForm);
     }
 
-    document.querySelectorAll(".setting-row").forEach((row) => initializeRow(row, form));
+    document.querySelectorAll(".setting-row").forEach((row) => initializeRow(row, editor));
 
-    function imageUploadRows(settingsForm = form) {
+    function imageUploadRows(settingsForm = editor) {
         return [...(settingsForm?.querySelectorAll?.('.setting-row[data-image-uploading="true"]') || [])];
     }
 
-    function hasImageUpload(settingsForm = form) {
+    function hasImageUpload(settingsForm = editor) {
         return imageUploadRows(settingsForm).length > 0;
     }
 
-    function browserWorkRows(settingsForm = form) {
+    function browserWorkRows(settingsForm = editor) {
         return new Set([
             ...(settingsForm?.querySelectorAll?.('.setting-row[data-dirty="true"]') || []),
             ...(settingsForm?.querySelectorAll?.('.setting-row[data-edit-modified="true"]') || [])
@@ -1132,7 +979,7 @@
             : "Not configured";
     }
 
-    function reviewProposedSummary(row, value, operation) {
+    function reviewProposedSummary(row, { value, operation, fileName }) {
         if (operation === "RemoveOverride") {
             if (row?.dataset?.hasInherited === "true") {
                 const source = row.dataset.inheritedSource || "the inherited scope";
@@ -1142,15 +989,13 @@
             return "Remove customization; no inherited value configured";
         }
         if (row?.dataset?.valueType === "image") {
-            const fileName = row.dataset.imageAppliedFileName || controls(row, ".image-pending-file-name")?.textContent?.trim();
-            if (row.dataset.imageUploading === "true") return fileName ? `${fileName} (uploading)` : "Image upload in progress";
             return fileName || "Uploaded image";
         }
         const summary = safeBrowserSummary(row, value, operation);
         return row?.dataset?.baselineMode === "inherit" && row?.dataset?.sensitive !== "true" ? `Customize here: ${summary}` : summary;
     }
 
-    function appendReviewRow(tbody, row, value, operation) {
+    function appendReviewRow(tbody, row, state) {
         const tr = document.createElement("tr");
         const heading = document.createElement("th");
         heading.scope = "row";
@@ -1160,7 +1005,7 @@
         live.textContent = reviewLiveSummary(row);
         const proposed = document.createElement("td");
         proposed.className = "review-pending-column";
-        proposed.textContent = reviewProposedSummary(row, value, operation);
+        proposed.textContent = reviewProposedSummary(row, state);
         tr.append(heading, live, proposed);
         tbody.append(tr);
     }
@@ -1177,7 +1022,7 @@
                     return;
                 }
             }
-            appendReviewRow(tbody, row, state.value, state.operation);
+            appendReviewRow(tbody, row, state);
         });
         return valid;
     }
@@ -1211,10 +1056,9 @@
     function reviewPendingChanges(event) {
         const table = reviewDialog?.querySelector(".review-table");
         if (!table) return false;
-        populateReviewTable(form, table, { validateImages: false });
+        populateReviewTable(editor, table, { validateImages: false });
         const count = table.querySelector?.("tbody")?.children?.length || 0;
         if (!count) return false;
-        reviewSubmitter = null;
         setReviewDialogMode("review", count, event?.currentTarget || document.querySelector("[data-review-pending]"));
         return showModal(reviewDialog, "#cancel-save");
     }
@@ -1353,7 +1197,7 @@
     document.querySelector("[data-review-draft]")?.addEventListener("click", reviewDraftChanges);
     restoreUiState();
 
-    const dirtyCount = () => form?.querySelectorAll?.('.setting-row[data-dirty="true"]')?.length || 0;
+    const dirtyCount = () => editor?.querySelectorAll?.('.setting-row[data-dirty="true"]')?.length || 0;
     function restoreContextControl(trigger) {
         if (trigger?.dataset?.committedValue !== undefined) trigger.value = trigger.dataset.committedValue;
     }
@@ -1374,14 +1218,7 @@
         if (confirm) confirm.textContent = explicit ? `Discard ${count} browser ${count === 1 ? "change" : "changes"}` : "Discard changes and continue";
     }
 
-    function disableDirtyMutations() {
-        // Values are copied into these named hidden inputs. Keep only the rows
-        // that are actually dirty in the request; draft state is untouched.
-        form?.querySelectorAll?.('.setting-row:not([data-dirty="true"]) .change-index, .setting-row:not([data-dirty="true"]) .change-key, .setting-row:not([data-dirty="true"]) .operation, .setting-row:not([data-dirty="true"]) .setting-value-binding')
-            .forEach((control) => { control.disabled = true; });
-    }
-
-    function discardPendingChanges(settingsForm = form, options = {}) {
+    function discardPendingChanges(settingsForm = editor) {
         const rows = [...new Set([
             ...browserWorkRows(settingsForm),
             ...(settingsForm?.querySelectorAll?.('.setting-row[data-editing="true"]') || [])
@@ -1400,7 +1237,6 @@
         syncBlockingStatus(settingsForm);
         const remainingDirtyRows = [...browserWorkRows(settingsForm)];
         const result = { discardedCount: dirtyCountBeforeDiscard, failures, remainingDirtyRows };
-        if (options.announce) announceDiscardResult(result);
         return result;
     }
 
@@ -1423,25 +1259,20 @@
         return targetForm?.matches?.("[data-preview-form]") && submitter?.name === "AllowLiveSubmission" && submitter.value === "true";
     }
 
-    function finalSubmit(action) {
-        pendingAction = null;
-        submitting = true;
-        action.prepare?.();
-        if (approvedInvalidHandler) action.form.removeEventListener?.("invalid", approvedInvalidHandler, true);
-        approvedInvalidHandler = () => {
-            clearApprovedForm(action.form);
-            submitting = false;
-        };
-        action.form.addEventListener?.("invalid", approvedInvalidHandler, true);
-        approvedForm = action.form;
-        action.form.requestSubmit(action.submitter);
-    }
-
-    function clearApprovedForm(targetForm) {
-        if (approvedForm !== targetForm) return;
-        approvedForm = null;
-        if (approvedInvalidHandler) targetForm.removeEventListener?.("invalid", approvedInvalidHandler, true);
-        approvedInvalidHandler = null;
+    // Only a dialog click resumes a submission. Native validation or cancellation
+    // can prevent the submit event, so the approval lasts only for this call.
+    function submitConfirmed(dialog) {
+        if (!dialog?.open) return;
+        const submitter = dialog._trigger;
+        const target = submitter?.form;
+        if (!target) return;
+        dialog.close();
+        confirmedSubmission = { target, submitter };
+        try {
+            target.requestSubmit(submitter);
+        } finally {
+            confirmedSubmission = null;
+        }
     }
 
     function showModal(owner, focusSelector) {
@@ -1451,106 +1282,77 @@
         return true;
     }
 
-    function continuePipeline(action, skipDirty = false, skipLive = false) {
-        if (hasImageUpload()) {
-            restoreContextControl(action.trigger);
-            blockActiveEdit(form, statusRegion);
-            return "uploading";
-        }
-        const count = browserWorkRows(form).size;
-        if (!skipDirty && count) {
-            pendingAction = action;
-            setUnsavedDialogMode("guard", count);
-            if (unsavedDialog) unsavedDialog._trigger = action.trigger;
-            if (showModal(unsavedDialog, '[data-dialog-cancel]')) return "dirty";
-        }
-        if (!skipLive && needsLiveConfirmation(action.form, action.submitter)) {
-            pendingAction = action;
-            if (livePreviewDialog) livePreviewDialog._trigger = action.trigger;
-            if (showModal(livePreviewDialog, '[data-confirm-live-preview]')) return "live";
-        }
-        finalSubmit(action);
-        return "submitted";
-    }
-
-    function lifecycleSubmit(event) {
-        const targetForm = event.currentTarget;
-        if (approvedForm === targetForm) { clearApprovedForm(targetForm); return; }
-        event.preventDefault();
-        continuePipeline({ form: targetForm, submitter: event.submitter, trigger: event.submitter, prepare: targetForm === form ? disableDirtyMutations : undefined });
-    }
-
-    form?.addEventListener("submit", (event) => {
-        if (approvedForm === form) { clearApprovedForm(form); return; }
+    function handleSubmit(event) {
+        const target = event.currentTarget;
         const submitter = event.submitter;
-        if (submitter?.dataset?.submitKind === "guarded") { lifecycleSubmit(event); return; }
-        if (submitter?.dataset?.submitKind === "draft") {
+        const confirmed = confirmedSubmission?.target === target && confirmedSubmission.submitter === submitter;
+        if (!submitter || blockActiveEdit(editor, statusRegion)) {
             event.preventDefault();
-            if (blockActiveEdit(form, statusRegion)) return;
-            if (!dirtyCount()) {
-                if (statusRegion) { statusRegion.textContent = "No settings have changed."; statusRegion.hidden = false; }
-                return;
+            return;
+        }
+
+        if (target !== form || submitter?.dataset?.submitKind === "guarded") {
+            if (browserWorkRows().size) {
+                event.preventDefault();
+                navigationGuard(() => target.requestSubmit(submitter), submitter);
+            } else if (!confirmed && needsLiveConfirmation(target, submitter)) {
+                event.preventDefault();
+                livePreviewDialog._trigger = submitter;
+                showModal(livePreviewDialog, "[data-confirm-live-preview]");
             }
-            finalSubmit({ form, submitter, trigger: submitter, prepare: disableDirtyMutations });
             return;
         }
-        event.preventDefault();
-        if (blockActiveEdit(form, statusRegion)) return;
-        const table = reviewDialog?.querySelector(".review-table");
-        if (!table || !populateReviewTable(form, table)) {
-            if (statusRegion) { statusRegion.textContent = "Choose a valid uploaded image before saving."; statusRegion.hidden = false; statusRegion.focus?.(); }
-            return;
-        }
-        if (!table.querySelector?.("tbody")?.children?.length) {
+
+        if (!dirtyCount()) {
+            event.preventDefault();
             if (statusRegion) { statusRegion.textContent = "No settings have changed."; statusRegion.hidden = false; }
             return;
         }
-        reviewSubmitter = submitter;
+        if (submitter?.dataset?.submitKind === "draft" || confirmed) {
+            // Suppress the unload warning only for this native save, even if the page stays open.
+            saveEvent = event;
+            setTimeout(() => { saveEvent = null; }, 0);
+            return;
+        }
+
+        event.preventDefault();
+        const table = reviewDialog?.querySelector(".review-table");
+        if (!table || !populateReviewTable(editor, table)) {
+            if (statusRegion) { statusRegion.textContent = "Choose a valid uploaded image before saving."; statusRegion.hidden = false; statusRegion.focus?.(); }
+            return;
+        }
         setReviewDialogMode("save", table.querySelector("tbody").children.length, submitter);
         showModal(reviewDialog, "#confirm-save");
-    });
+    }
 
+    form?.addEventListener("submit", handleSubmit);
+    document.querySelectorAll("form[data-guard-action]").forEach((guardedForm) => guardedForm.addEventListener("submit", handleSubmit));
     document.querySelector("[data-review-pending]")?.addEventListener("click", reviewPendingChanges);
-
     document.querySelector("#confirm-save")?.addEventListener("click", () => {
-        if (reviewDialog?.dataset?.reviewMode !== "save") return;
-        const action = { form, submitter: reviewSubmitter, trigger: reviewSubmitter, prepare: disableDirtyMutations };
-        reviewDialog.close();
-        finalSubmit(action);
+        if (reviewDialog?.dataset.reviewMode === "save") submitConfirmed(reviewDialog);
     });
+    document.querySelector("[data-confirm-live-preview]")?.addEventListener("click", () => submitConfirmed(livePreviewDialog));
     document.querySelector("#cancel-save")?.addEventListener("click", () => cancelWorkflowDialog(reviewDialog));
 
-    navigationGuard = (action, trigger) => {
+    function navigationGuard(action, trigger) {
         if (hasImageUpload()) {
             restoreContextControl(trigger);
-            blockActiveEdit(form, statusRegion);
+            blockActiveEdit(editor, statusRegion);
             return false;
         }
-        if (!browserWorkRows(form).size) { submitting = true; action(); return true; }
-        pendingAction = { navigate: action, trigger };
-        if (unsavedDialog) unsavedDialog._trigger = trigger;
-        setUnsavedDialogMode("guard", browserWorkRows(form).size);
-        if (!showModal(unsavedDialog, '[data-dialog-cancel]')) {
-            const result = discardPendingChanges(form);
-            if (result.remainingDirtyRows.length) {
-                pendingAction = null;
-                announceDiscardResult(result);
-                return false;
-            }
-            submitting = true;
-            action();
-            return true;
-        }
+        const count = browserWorkRows().size;
+        if (!count) { action(); return true; }
+        pendingNavigation = action;
+        unsavedDialog._trigger = trigger;
+        setUnsavedDialogMode("guard", count);
+        showModal(unsavedDialog, '[data-dialog-cancel]');
         return false;
-    };
-    document.querySelectorAll("form[data-guard-action]").forEach((guardedForm) => guardedForm.addEventListener("submit", lifecycleSubmit));
+    }
     document.querySelectorAll(".settings-navigation a").forEach((link) => link.addEventListener("click", (event) => {
-        if (submitting) return;
         event.preventDefault();
         navigationGuard(() => { globalThis.location.href = link.href; }, link);
     }));
     document.querySelectorAll("[data-open-dialog]").forEach((button) => button.addEventListener("click", () => navigationGuard(() => {
-        submitting = false;
         const target = document.getElementById(button.dataset.openDialog);
         if (!target) return;
         target._trigger = button;
@@ -1562,12 +1364,7 @@
         if (owner.open) owner.close();
         restoreContextControl(owner._trigger);
         owner._trigger?.focus?.();
-        pendingAction = null;
-        submitting = false;
-        if (owner === reviewDialog) {
-            reviewSubmitter = null;
-            reviewDialog.dataset.reviewMode = "save";
-        }
+        pendingNavigation = null;
     }
     function bindDialogCancellation(owner) {
         owner.addEventListener("cancel", (event) => {
@@ -1585,37 +1382,25 @@
     document.querySelector("[data-revert-affirm]")?.addEventListener("click", () => closeRevertDialog(true));
     document.querySelector("[data-guard-discard]")?.addEventListener("click", () => {
         unsavedDialog.close();
-        const action = pendingAction;
-        const result = discardPendingChanges(form);
-        if (result.remainingDirtyRows.length) {
-            pendingAction = null;
-            submitting = false;
+        const navigate = pendingNavigation;
+        pendingNavigation = null;
+        const result = discardPendingChanges(editor);
+        if (result.remainingDirtyRows.length || !navigate) {
             announceDiscardResult(result);
             return;
         }
-        if (action?.explicitDiscard) {
-            pendingAction = null;
-            submitting = false;
-            announceDiscardResult(result);
-            action.focusTarget?.querySelector?.("summary")?.focus?.() || search?.focus?.();
-        } else if (action?.navigate) { submitting = true; action.navigate(); }
-        else if (action) continuePipeline(action, true);
-    });
-    document.querySelector("[data-confirm-live-preview]")?.addEventListener("click", () => {
-        livePreviewDialog.close();
-        if (pendingAction) continuePipeline(pendingAction, true, true);
+        navigate();
     });
     document.querySelector("[data-discard-pending]")?.addEventListener("click", (event) => {
-        const rows = [...browserWorkRows()];
-        const count = browserWorkRows(form).size;
+        const count = browserWorkRows().size;
         if (!count) return;
-        pendingAction = { explicitDiscard: true, focusTarget: rows[0] };
+        pendingNavigation = null;
         unsavedDialog._trigger = event.currentTarget;
         setUnsavedDialogMode("explicit-discard", count);
         showModal(unsavedDialog, '[data-dialog-cancel]');
     });
     window.addEventListener?.("beforeunload", (event) => {
-        if (!submitting && (browserWorkRows().size || hasImageUpload())) { event.preventDefault(); event.returnValue = ""; }
+        if ((!saveEvent || saveEvent.defaultPrevented) && (browserWorkRows().size || hasImageUpload())) { event.preventDefault(); event.returnValue = ""; }
     });
 
     async function copyPreviewUrl(clipboard, value, status) {
@@ -1624,17 +1409,7 @@
     }
 
     globalThis.SettingsEditor = {
-        initializeSettingsContext, setNavigationGuard: (guard) => { navigationGuard = guard; }, initializeRow,
-        initializeStandardRow, initializeImageRow, updatePendingActions, hasImageUpload, blockActiveEdit,
-        populateReviewTable, reviewPendingChanges, compactSourcePreview, sanitizeHtmlPreview
-    };
-    globalThis.SettingsWorkflow = {
-        continuePipeline, lifecycleSubmit, needsLiveConfirmation, disableDirtyMutations, discardPendingChanges,
-        syncBlockingStatus, hasImageUpload, restoreContextControl, applyFilters, reviewDraftChanges, copyPreviewUrl,
-        unsavedMessage, setUnsavedDialogMode, cancelWorkflowDialog, bindDialogCancellation, readUiState, writeUiState,
-        captureOpenSettingKeys, restoreUiState, ensureSettingVisible,
-        workflowState: () => ({ pending: pendingAction, submitting, approved: approvedForm === form }),
-        setWorkflowState: (state) => { pendingAction = state.pending; submitting = state.submitting; approvedForm = state.approved ? form : null; }
+        initializeStandardRow, initializeImageRow, discardPendingChanges, populateReviewTable, compactSourcePreview, sanitizeHtmlPreview
     };
 
     const copyButton = document.querySelector("[data-copy-preview-url]");

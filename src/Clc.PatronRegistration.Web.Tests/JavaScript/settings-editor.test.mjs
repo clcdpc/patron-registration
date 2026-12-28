@@ -191,7 +191,7 @@ function makeNavigationDocument(form) {
     const originalQuerySelector = document.querySelector.bind(document);
     const originalQuerySelectorAll = document.querySelectorAll.bind(document);
     document.querySelector = (selector) => {
-        if (selector === "#settings-form") return form;
+        if (selector === "#settings-editor") return form;
         if (selector === ".settings-context") return contextForm;
         if (selector === "#unsaved-changes-dialog") return unsavedDialog;
         return originalQuerySelector(selector);
@@ -308,7 +308,7 @@ function makeRow({ key = "registration_text", valueType = "shortstring", baselin
     return { row, category, change, apply, cancel, revert, scopeStatus, idleSurface, editorSurface, idleText, idleHtml, visible, binding, operation, summary, status, batchStatus, reveal, booleanYes: boolYes, booleanNo: boolNo, prefixes, addPrefix, removeButtons, prefixEditor };
 }
 
-function makeImageRow({ baselineMode = "inherit", baselineValue = "", inherited = true, inheritedMissing = false, localAssetValue = "", localAssetMissing = false } = {}) {
+function makeImageRow({ baselineMode = "inherit", baselineValue = "", inherited = true, inheritedMissing = false } = {}) {
     const fixture = makeRow({ key: "header_image_asset_id", valueType: "image", baselineMode, baselineValue, value: baselineValue || "", inherited });
     const change = fixture.change;
     const chooseAnother = new NodeStub();
@@ -324,11 +324,6 @@ function makeImageRow({ baselineMode = "inherit", baselineValue = "", inherited 
     fixture.row.dataset.imageIdlePreviewUrl = baselineMode === "customize" ? `/settings/assets/${baselineValue}` : "";
     fixture.row.dataset.imageIdleFileName = baselineMode === "customize" ? "local-header.png" : "";
     fixture.row.dataset.imageIdleMissing = "false";
-    const localValue = localAssetValue || (baselineMode === "customize" ? baselineValue : "");
-    fixture.row.dataset.imageLocalValue = localValue;
-    fixture.row.dataset.imageLocalMissing = String(localAssetMissing);
-    fixture.row.dataset.imageLocalFileName = localValue ? "local-header.png" : "";
-    fixture.row.dataset.imageLocalPreviewUrl = localValue ? `/settings/assets/${localValue}` : "";
     const originalQuery = fixture.row.querySelector;
     fixture.row.querySelector = (selector) => ({ ".setting-change": change, ".image-upload-trigger": change, ".image-choose-another": chooseAnother, ".image-file": imageFile, ".image-pending": pending, ".image-browser-pending": pending, ".image-pending-file-name": pendingFileName, ".image-upload-status": uploadStatus, ".setting-value-binding": fixture.binding, "[data-idle-surface]": fixture.idleSurface, "[data-editor-surface]": fixture.editorSurface }[selector] || originalQuery(selector));
     return { ...fixture, change, chooseAnother, imageFile, pending, pendingPreview, pendingFileName, uploadStatus, idleCard, idlePreview, idleFileName, idleMessage };
@@ -538,7 +533,7 @@ test("discard closes active editors and returns every value surface to idle", ()
     api.SettingsEditor.initializeStandardRow(changed.row, form);
     active.change.click();
     changed.change.click(); changed.visible.value = "browser value"; changed.visible.emit("input");
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     assert.equal(active.row.dataset.editing, "false");
     assert.equal(active.idleSurface.hidden, false);
     assert.equal(active.editorSurface.hidden, true);
@@ -560,7 +555,7 @@ test("shared-draft baselines stay clean until Apply, including inherited draft r
     remove.apply.click();
     assert.equal(remove.row.dataset.dirty, "true");
     assert.equal(remove.operation.value, "Upsert");
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     assert.equal(remove.row.dataset.dirty, "false");
     assert.equal(remove.row.dataset.editing, "false");
     assert.equal(remove.idleSurface.hidden, false);
@@ -627,7 +622,7 @@ test("IP prefixes remain temporary until Apply and discard restores the list", (
     assert.equal(setting.binding.value, "10.;192.168."); assert.equal(setting.row.dataset.dirty, "false");
     setting.apply.click();
     assert.equal(setting.binding.value, "10.;192.168.;172.16."); assert.equal(setting.row.dataset.dirty, "true");
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     assert.deepEqual(setting.prefixes.map((input) => input.value), ["10.", "192.168."]); assert.equal(setting.row.dataset.dirty, "false");
 });
 
@@ -708,7 +703,7 @@ test("sensitive shared-draft RemoveOverride uses inherited existence for idle pr
     assert.equal(noInherited.row.dataset.dirty, "false");
     noInherited.apply.click();
     assert.equal(noInherited.row.dataset.dirty, "true");
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     assert.equal(noInherited.row.dataset.dirty, "false");
     assert.equal(noInherited.idleText.textContent, "Not configured");
 
@@ -772,7 +767,7 @@ test("image upload without a response preview URL keeps its object URL through A
     image.apply.click();
     assert.equal(image.idlePreview.src, "blob:replacement.png");
     assert.deepEqual(revoked, []);
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     assert.deepEqual(revoked, ["blob:replacement.png"]);
 });
 
@@ -782,7 +777,7 @@ test("image page discard restores the loaded applied asset after Apply", async (
     const form = makeForm([image.row]); api.SettingsEditor.initializeImageRow(image.row, form);
     image.change.click(); image.imageFile.files = [{ name: "replacement.png" }]; image.imageFile.emit("change"); await flush(); await flush(); image.apply.click();
     assert.equal(image.row.dataset.dirty, "true"); assert.equal(image.idleFileName.textContent, "replacement.png");
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     assert.equal(image.row.dataset.dirty, "false"); assert.equal(image.idleFileName.textContent, "local-header.png"); assert.equal(image.binding.value, "12");
 });
 
@@ -808,7 +803,7 @@ test("late image responses cannot resurrect a discarded change", async () => {
     const api = loadSettings(createDocument(), { fetch: () => new Promise((resolve) => { resolveResponse = resolve; }) });
     const image = makeImageRow(); const form = makeForm([image.row]); api.SettingsEditor.initializeImageRow(image.row, form);
     image.change.click(); image.imageFile.files = [{ name: "replacement.png" }]; image.imageFile.emit("change");
-    api.SettingsWorkflow.discardPendingChanges(form);
+    api.SettingsEditor.discardPendingChanges(form);
     resolveResponse({ ok: true, async json() { return { assetId: 55, fileName: "late.png", previewUrl: "/settings/assets/55" }; } }); await flush(); await flush();
     assert.equal(image.row.dataset.dirty, "false"); assert.equal(image.row.dataset.imageUploading, undefined); assert.equal(image.binding.value, "");
 });
@@ -817,7 +812,7 @@ test("discard attempts every dirty row and leaves unresolved work visible", () =
     const api = loadSettings(); const first = makeRow({ key: "failed-setting", baselineValue: "first", value: "first", inherited: true }); const second = makeRow({ key: "later-setting", baselineValue: "second", value: "second", inherited: true }); const form = makeForm([first.row, second.row]);
     api.SettingsEditor.initializeStandardRow(first.row, form); api.SettingsEditor.initializeStandardRow(second.row, form); first.change.click(); first.visible.value = "changed"; first.visible.emit("input"); second.change.click(); second.visible.value = "changed"; second.visible.emit("input");
     first.row._discardPendingChange = () => { throw new Error("restoration failed"); }; let laterAttempted = false; const secondOriginal = second.row._discardPendingChange; second.row._discardPendingChange = (options) => { laterAttempted = true; secondOriginal(options); };
-    const result = api.SettingsWorkflow.discardPendingChanges(form); assert.equal(laterAttempted, true); assert.equal(result.failures.length, 1); assert.equal(result.remainingDirtyRows.length, 1); assert.equal(first.row.dataset.dirty, "false"); assert.equal(first.row.dataset.editModified, "true"); assert.equal(second.row.dataset.dirty, "false");
+    const result = api.SettingsEditor.discardPendingChanges(form); assert.equal(laterAttempted, true); assert.equal(result.failures.length, 1); assert.equal(result.remainingDirtyRows.length, 1); assert.equal(first.row.dataset.dirty, "false"); assert.equal(first.row.dataset.editModified, "true"); assert.equal(second.row.dataset.dirty, "false");
 });
 
 test("production markup and CSS use one surface and the reusable revert dialog", () => {
