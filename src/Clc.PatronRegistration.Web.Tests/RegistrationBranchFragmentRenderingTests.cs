@@ -172,6 +172,23 @@ public sealed class RegistrationBranchFragmentRenderingTests
     }
 
     [DataTestMethod]
+    [DataRow("dl_format", true)]
+    [DataRow("reset_seconds", true)]
+    [DataRow("add_to_record_set_id", false)]
+    [DataRow("expiration_date", false)]
+    [DataRow("postmark_api_key", false)]
+    public async Task SettingRow_RequiresNonemptySelectionsAndNumbersOnlyWhenNeeded(string key, bool required)
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var definition = new SettingCatalog().All.Single(setting => setting.Key == key);
+        var resolution = new ResolvedSetting(key, null, null, "", "", false, null, false);
+        var markup = await fixture.RenderSettingRowAsync(new SettingRowViewModel("empty", definition, resolution, null, null, null));
+        var control = Regex.Match(markup, @"<(?:input|select) id=""empty-value""[^>]*>");
+        Assert.IsTrue(control.Success);
+        Assert.AreEqual(required, control.Value.Contains(" required", StringComparison.Ordinal));
+    }
+
+    [DataTestMethod]
     [DataRow("label.NameFirst", "_BatchSettingRow")]
     [DataRow("welcome_email_from_address", "_SettingRow")]
     public async Task SettingRow_DescribesChangeButtonWithTheRedirectedError(string key, string view)

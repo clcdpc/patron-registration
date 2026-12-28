@@ -222,7 +222,8 @@
                         else if (definition.ValueType == SettingValueType.Enumeration)
                         {
                             <label for="@inputId">Value</label>
-                            <select id="@inputId" class="setting-value" aria-describedby="@validationErrorId" disabled>
+                            <select id="@inputId" class="setting-value" required="@(!definition.AllowEmpty)" aria-describedby="@validationErrorId" disabled>
+                                <option value="" disabled selected="@string.IsNullOrEmpty(editorValue)">Choose a value</option>
                                 @foreach (var allowedValue in definition.AllowedValues ?? [])
                                 {
                                     <option value="@allowedValue" selected="@string.Equals(editorValue, allowedValue, StringComparison.OrdinalIgnoreCase)">@Clc.PatronRegistration.Web.Models.SettingValuePresentation.FriendlyValue(definition, allowedValue)</option>
@@ -232,11 +233,11 @@
                         else if (definition.ValueType is SettingValueType.Integer or SettingValueType.NullableInteger or SettingValueType.Decimal)
                         {
                             <label for="@inputId">Value</label>
-                            <div class="unit-editor"><input id="@inputId" class="setting-value" type="number" step="@(definition.ValueType == SettingValueType.Decimal ? "any" : "1")" min="@numberMin" max="@numberMax" value="@editorValue" aria-describedby="@validationErrorId" readonly /><span class="setting-unit">@(definition.Key.Equals("reset_seconds", StringComparison.OrdinalIgnoreCase) ? "seconds" : null)</span></div>
+                            <div class="unit-editor"><input id="@inputId" class="setting-value" type="number" required="@(!definition.AllowEmpty)" step="@(definition.ValueType == SettingValueType.Decimal ? "any" : "1")" min="@numberMin" max="@numberMax" value="@editorValue" aria-describedby="@validationErrorId" readonly /><span class="setting-unit">@(definition.Key.Equals("reset_seconds", StringComparison.OrdinalIgnoreCase) ? "seconds" : null)</span></div>
                         }
                         else if (definition.ValueType is SettingValueType.Date or SettingValueType.NullableDate)
                         {
-                            <label for="@inputId">Value</label><input id="@inputId" class="setting-value" type="date" value="@editorValue" aria-describedby="@validationErrorId" disabled />
+                            <label for="@inputId">Value</label><input id="@inputId" class="setting-value" type="date" required="@(!definition.AllowEmpty)" value="@editorValue" aria-describedby="@validationErrorId" disabled />
                         }
                         else if (definition.ValueType == SettingValueType.EmailAddress)
                         {

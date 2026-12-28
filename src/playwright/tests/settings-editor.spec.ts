@@ -1129,6 +1129,64 @@ test('invalid temporary controls fail Apply but cannot block or enter unrelated 
     await expect.poll(() => posts).toEqual([live, post('/settings/drafts/changes', labelFields)]);
 });
 
+test('an unconfigured scanner needs a selection before Apply and stays out of unrelated saves', async ({ page }) => {
+    const unconfigured = markup.replace(/data-inherited-summary="Magnetic stripe"[^>]*data-baseline-value="BARCODE"/,
+        'data-has-inherited="false" data-inherited-value="" data-baseline-mode="inherit" data-baseline-value=""');
+    await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: unconfigured }));
+    await page.reload();
+    const posts = await capturePosts(page);
+    const row = rowFor(page, 'dl_format');
+    const select = row.locator('select');
+    await expect(row.locator('[data-idle-text]')).toHaveText('Not configured');
+    await changeButton(row).press('Enter');
+    await expect(select).toHaveValue('');
+    await applyButton(row).click();
+    await expect(select).toBeFocused();
+    await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    await expect(dirtyRows(page)).toHaveCount(0);
+
+    await applyLabel(page);
+    await page.locator(draftSave).click();
+    await expect.poll(() => posts).toEqual([post('/settings/drafts/changes', labelFields)]);
+    await select.selectOption('barcode');
+    await applyButton(row).press('Enter');
+    await expect(changeButton(row)).toBeFocused();
+    await expect(row.locator('[data-idle-text]')).toHaveText('Barcode');
+    await page.locator(liveSave).click();
+    await page.locator('#confirm-save').click();
+    await expect.poll(() => posts[1]?.fields).toEqual([
+        ...Object.entries(labelFields), ['Changes.Index', 'setting-25'], ['Changes[setting-25].Key', 'dl_format'],
+        ['Changes[setting-25].Operation', 'Upsert'], ['Changes[setting-25].Value', 'barcode']
+    ].sort());
+});
+
+test('required numbers reject empty Apply while optional numbers can explicitly override with a blank', async ({ page }) => {
+    const inherited = markup.replace(/(data-setting-key="add_to_record_set_id"[^>]*data-baseline-mode=)"customize"/, '$1"inherit"');
+    await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: inherited }));
+    await page.reload();
+    const posts = await capturePosts(page);
+    for (const key of ['reset_seconds', 'tax_rate']) {
+        const row = rowFor(page, key);
+        await changeButton(row).click();
+        const control = row.locator('input[type=number]');
+        await control.fill('');
+        await applyButton(row).click();
+        await expect(control).toBeFocused();
+        await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    }
+    const optional = rowFor(page, 'add_to_record_set_id');
+    await changeButton(optional).click();
+    await expect(optional.locator('input[type=number]')).toHaveValue('2');
+    await optional.locator('input[type=number]').fill('');
+    await applyButton(optional).click();
+    await expect(changeButton(optional)).toBeFocused();
+    await page.locator(draftSave).click();
+    await expect.poll(() => posts).toEqual([post('/settings/drafts/changes', {
+        ...settingsFields, 'Changes.Index': 'setting-22', 'Changes[setting-22].Key': 'add_to_record_set_id',
+        'Changes[setting-22].Operation': 'Upsert', 'Changes[setting-22].Value': ''
+    })]);
+});
+
 test('scanner format matches catalog options case-insensitively and preserves unchanged values', async ({ page }) => {
     const posts = await capturePosts(page);
     const row = rowFor(page, 'dl_format');
