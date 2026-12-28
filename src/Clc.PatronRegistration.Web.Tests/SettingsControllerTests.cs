@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Mvc.ViewFeatures.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Mvc.Filters;
 using System.Reflection;
 using Microsoft.Extensions.Options;
@@ -583,14 +585,14 @@ public class SettingsControllerTests
         };
 
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.DirectSave(direct));
-        Assert.AreEqual(key, controller.TempData["SettingsErrorKey"]);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(controller.TempData["SettingsError"] as string));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(RedirectedErrors(controller)[key]));
+        Assert.IsNull(controller.TempData["SettingsError"]);
 
         controller.ModelState.Clear();
         controller.TempData.Clear();
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.SaveToSharedDraft(draft));
-        Assert.AreEqual(key, controller.TempData["SettingsErrorKey"]);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(controller.TempData["SettingsError"] as string));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(RedirectedErrors(controller)[key]));
+        Assert.IsNull(controller.TempData["SettingsError"]);
 
         repository.Verify(service => service.DirectSave(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
@@ -598,6 +600,58 @@ public class SettingsControllerTests
         repository.Verify(service => service.SaveToSharedDraft(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<long?>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
             It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
+    }
+
+    [DataTestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void InvalidSaves_RedirectOnlyAuthorizedRowErrorsAndKeepGeneralFailuresSeparate(bool draft, bool includeGeneralErrors)
+    {
+        var repository = new Mock<ISettingsAdministrationRepository>();
+        repository.Setup(service => service.GetFormCodes(2, 1)).Returns([]);
+        repository.Setup(service => service.GetLegacyFormCodes()).Returns([]);
+        var controller = CreateController(repository, LibraryAuthorization());
+        var marker = Guid.NewGuid().ToString("N");
+        List<SettingMutationInput> changes =
+        [
+            new() { Key = "registration_text", Value = "Valid" },
+            new() { Key = "LABEL.NAMEFIRST", Value = "<invalid>" },
+            new() { Key = "welcome_email_from_address", Value = "staff..test@example.test" }
+        ];
+        if (includeGeneralErrors)
+        {
+            controller.ModelState.AddModelError("ExpectedVersion", $"Invalid submitted field {marker}");
+            changes.Add(new() { Key = "postmark_api_key", Value = marker });
+        }
+
+        var result = draft
+            ? controller.SaveToSharedDraft(new SaveToSharedDraftRequest { OrganizationId = 3, ExpectedDraftId = 7, ExpectedDraftRevision = 3, Changes = changes })
+            : controller.DirectSave(new SaveSettingsRequest { OrganizationId = 3, Changes = changes });
+
+        Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        Assert.IsFalse(repository.Invocations.Any(call => call.Method.Name is "DirectSave" or "SaveToSharedDraft"));
+        var summary = controller.TempData["SettingsError"] as string;
+        Assert.AreEqual(includeGeneralErrors ? "One or more submitted fields were invalid. One or more submitted settings are unrecognized or inaccessible." : null, summary);
+
+        using var services = new ServiceCollection().AddControllersWithViews().Services.BuildServiceProvider();
+        var serializer = services.GetRequiredService<TempDataSerializer>();
+        var data = serializer.Serialize(controller.TempData.ToDictionary(entry => entry.Key, entry => entry.Value!));
+        Assert.IsFalse(Encoding.UTF8.GetString(data).Contains(marker));
+        Assert.IsFalse(Encoding.UTF8.GetString(data).Contains("postmark_api_key"));
+        var redirected = CreateController(repository, LibraryAuthorization());
+        foreach (var (key, value) in serializer.Deserialize(data))
+        {
+            redirected.TempData[key] = value;
+        }
+        Assert.AreEqual(2, RedirectedErrors(redirected).Count);
+        var model = (SettingsIndexViewModel)((ViewResult)redirected.Index(3)).Model!;
+        var errors = model.Settings.Where(row => row.ValidationError is not null)
+            .ToDictionary(row => row.Definition.Key, row => row.ValidationError);
+        Assert.AreEqual(2, errors.Count);
+        Assert.AreEqual("Enter a valid email address.", errors["welcome_email_from_address"]);
+        Assert.AreEqual("Labels must be single-line plain text without markup or control characters.", errors["label.NameFirst"]);
     }
 
     [TestMethod]
@@ -913,8 +967,7 @@ public class SettingsControllerTests
         });
 
         Assert.IsInstanceOfType<RedirectToActionResult>(result);
-        Assert.AreEqual("header_image_asset_id", controller.TempData["SettingsErrorKey"]);
-        Assert.AreEqual("header_image_asset_id", controller.TempData["SettingsErrorGroup"]);
+        StringAssert.Contains(RedirectedErrors(controller)["header_image_asset_id"], "uploaded image is missing");
         repository.Verify(service => service.DirectSave(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
             It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
@@ -959,8 +1012,7 @@ public class SettingsControllerTests
         });
 
         Assert.IsInstanceOfType<RedirectToActionResult>(result);
-        Assert.AreEqual("header_image_asset_id", controller.TempData["SettingsErrorKey"]);
-        Assert.AreEqual("header_image_asset_id", controller.TempData["SettingsErrorGroup"]);
+        StringAssert.Contains(RedirectedErrors(controller)["header_image_asset_id"], "uploaded image is missing");
         repository.Verify(service => service.SaveToSharedDraft(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<long?>(),
             It.IsAny<IReadOnlyList<SettingMutation>>(), It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(),
@@ -2322,6 +2374,9 @@ public class SettingsControllerTests
 
     private static PreviewLinkRecord PreviewLink(SettingDraft draft) =>
         new(12, draft.DraftId, new byte[32], false, null, null, draft.OrganizationId, draft.FormCode, "Active", 3);
+
+    private static IReadOnlyDictionary<string, string> RedirectedErrors(SettingsController controller) =>
+        (IReadOnlyDictionary<string, string>)controller.TempData["SettingErrors"]!;
 
     private static Mock<ISettingsAuthorizationService> LibraryAuthorization()
     {

@@ -188,19 +188,35 @@ public sealed class RegistrationBranchFragmentRenderingTests
         Assert.AreEqual(required, control.Value.Contains(" required", StringComparison.Ordinal));
     }
 
-    [DataTestMethod]
-    [DataRow("label.NameFirst", "_BatchSettingRow")]
-    [DataRow("welcome_email_from_address", "_SettingRow")]
-    public async Task SettingRow_DescribesChangeButtonWithTheRedirectedError(string key, string view)
+    [TestMethod]
+    public async Task SettingsIndex_RevealsEachRejectedRowAndDescribesItsChangeButton()
     {
         using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
-        var definition = new SettingCatalog().All.Single(setting => setting.Key == key);
-        var resolution = new ResolvedSetting(key, null, null, "", "", false, null, false);
-        var row = new SettingRowViewModel("rejected", definition, resolution, null, null, null);
-        var markup = await fixture.RenderSettingsAsync(view, row, key);
+        var catalog = new SettingCatalog();
+        SettingRowViewModel Row(string token, string key, string? error)
+        {
+            var definition = catalog.All.Single(setting => setting.Key == key);
+            var resolution = new ResolvedSetting(key, null, null, "", "", false, null, false);
+            return new SettingRowViewModel(token, definition, resolution, null, null, null, ValidationError: error);
+        }
 
-        StringAssert.Contains(markup, "id=\"rejected-validation-error\" class=\"setting-validation-error\" role=\"alert\">Invalid setting value.</p>");
-        StringAssert.Matches(markup, new Regex(@"<button [^>]*class=""setting-change[^""]*""[^>]*aria-describedby=""rejected-validation-error"""));
+        var model = new SettingsIndexViewModel
+        {
+            OrganizationId = 3,
+            Settings = [Row("label", "label.NameFirst", "Invalid label."), Row("email", "welcome_email_from_address", "Invalid address."), Row("valid", "label.NameLast", null)]
+        };
+        var markup = await fixture.RenderSettingsAsync("Index", model);
+
+        StringAssert.Contains(markup, @"<details class=""setting-category"" open");
+        StringAssert.Contains(markup, @"<details class=""dynamic-settings"" open");
+        StringAssert.Matches(markup, new Regex(@"<details class=""setting-row""\s+open[^>]*data-setting-key=""welcome_email_from_address"""));
+        StringAssert.Contains(markup, @"id=""email-validation-error"" class=""setting-validation-error"" role=""alert"">Invalid address.</p>");
+        StringAssert.Contains(markup, @"id=""label-validation-error"" class=""setting-validation-error"" role=""alert"">Invalid label.</p>");
+        foreach (var token in new[] { "email", "label" })
+        {
+            StringAssert.Matches(markup, new Regex($@"<button [^>]*class=""setting-change[^""]*""[^>]*aria-describedby=""{token}-validation-error"""));
+        }
+        Assert.IsFalse(markup.Contains("valid-validation-error", StringComparison.Ordinal));
     }
 
     [DataTestMethod]
@@ -398,9 +414,10 @@ public sealed class RegistrationBranchFragmentRenderingTests
 
         public Task<string> RenderSettingRowAsync(SettingRowViewModel model) => RenderSettingsAsync("_SettingRow", model);
 
-        public async Task<string> RenderSettingsAsync<T>(string view, T model, string errorKey = "")
+        public async Task<string> RenderSettingsAsync<T>(string view, T model)
         {
             var actionContext = Controller.ControllerContext;
+            actionContext.RouteData.Values["controller"] = "Settings";
             var viewEngine = provider.GetRequiredService<IRazorViewEngine>();
             var viewLookup = viewEngine.GetView(null, $"~/Views/Settings/{view}.cshtml", isMainPage: false);
             Assert.IsTrue(viewLookup.Success,
@@ -409,9 +426,7 @@ public sealed class RegistrationBranchFragmentRenderingTests
             var viewData = new ViewDataDictionary<T>(
                 provider.GetRequiredService<IModelMetadataProvider>(), actionContext.ModelState)
             {
-                Model = model,
-                ["SettingsErrorKey"] = errorKey,
-                ["SettingsError"] = errorKey.Length == 0 ? null : "Invalid setting value."
+                Model = model
             };
             var tempData = new TempDataDictionary(
                 actionContext.HttpContext,

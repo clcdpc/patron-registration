@@ -188,7 +188,8 @@ public sealed record SettingRowViewModel(
     SettingAssetPresentation? InheritedAsset = null,
     bool InheritedAssetMissing = false,
     string? InheritedSourceDescription = null,
-    long? DraftRevision = null);
+    long? DraftRevision = null,
+    string? ValidationError = null);
 
 public static class SettingReviewPresentation
 {

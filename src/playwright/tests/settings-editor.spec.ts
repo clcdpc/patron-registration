@@ -858,16 +858,26 @@ test('a cancelled draft POST and a validation-blocked live save keep navigation 
     await expect.poll(() => posts).toEqual([post('/settings/direct-save', labelFields)]);
 });
 
-for (const [save, destination, key, token, value] of [
-    [draftSave, '/settings/drafts/changes', 'label.NameFirst', 'setting-28', '<invalid>'],
-    [liveSave, '/settings/direct-save', 'welcome_email_from_address', 'setting-15', 'staff..test@example.test']
+const invalidEmail = { key: 'welcome_email_from_address', token: 'setting-15', value: 'staff..test@example.test', message: 'Enter a valid email address.' };
+const invalidLabel = { key: 'label.NameFirst', token: 'setting-28', value: '<invalid>', message: 'Labels must be single-line plain text without markup or control characters.' };
+
+for (const { save, rejected, query, retained, status } of [
+    { save: draftSave, rejected: [invalidLabel], query: 'first name', retained: 'first name', status: 'unsaved' },
+    { save: liveSave, rejected: [invalidEmail], query: 'reset seconds', retained: '', status: 'all' },
+    { save: draftSave, rejected: [invalidEmail, invalidLabel], query: 'welcome email', retained: '', status: 'unsaved' },
+    { save: liveSave, rejected: [invalidEmail, invalidLabel], query: 'welcome email', retained: '', status: 'unsaved' },
+    { save: liveSave, rejected: [invalidLabel], query: 'reset seconds', retained: '', status: 'draft' }
 ]) {
-    test(`validation redirect from ${destination} reveals and focuses the rejected setting`, async ({ page }) => {
+    const destination = save === draftSave ? '/settings/drafts/changes' : '/settings/direct-save';
+    test(`validation redirect from ${destination} with ${status} filter reveals ${rejected.length} and focuses the first rejected setting`, async ({ page }) => {
         const redirect = '/settings?organizationId=12&formCode=registration';
-        const start = markup.indexOf('data-setting-key="' + key + '"');
-        const header = markup.indexOf('<div class="setting-value-header">', start);
-        const error = '<p id="validation-error" class="setting-validation-error" role="alert">Invalid setting value.</p>';
-        const body = markup.slice(0, header) + error + markup.slice(header).replace('class="setting-change"', 'class="setting-change" aria-describedby="validation-error"');
+        let body = markup;
+        for (const { key, token, message } of rejected) {
+            const start = body.indexOf(`data-setting-key="${key}"`);
+            const header = body.indexOf('<div class="setting-value-header">', start);
+            const error = `<p id="${token}-error" class="setting-validation-error" role="alert">${message}</p>`;
+            body = body.slice(0, header) + error + body.slice(header).replace('class="setting-change"', `class="setting-change" aria-describedby="${token}-error"`);
+        }
         // Playwright routes do not intercept the follow-up GET in a redirect chain.
         const server = createServer((request, response) => {
             if (request.method === 'POST') return response.writeHead(302, { Location: redirect }).end();
@@ -882,29 +892,35 @@ for (const [save, destination, key, token, value] of [
         await page.route(origin + redirect, route => route.continue());
         await page.goto(origin + '/settings');
         const posts = await capturePosts(page);
-        const row = rowFor(page, key);
-        await changeButton(row).click();
-        await row.locator('input.setting-value').fill(value);
-        await applyButton(row).click();
+        const fields = Object.entries(settingsFields);
+        for (const { key, token, value } of rejected) {
+            const row = rowFor(page, key);
+            await changeButton(row).click();
+            await row.locator('input.setting-value').fill(value);
+            await applyButton(row).click();
+            fields.push(['Changes.Index', token], [`Changes[${token}].Key`, key], [`Changes[${token}].Operation`, 'Upsert'], [`Changes[${token}].Value`, value]);
+        }
         const filter = page.locator('#setting-status-filter');
         const search = page.locator('#setting-search');
-        if (save === draftSave) await filter.selectOption('unsaved');
-        await search.fill(save === draftSave ? 'first name' : 'reset seconds');
+        await filter.selectOption(status);
+        await search.fill(query);
         await page.locator(save).click();
         if (save === liveSave) await page.locator('#confirm-save').click();
         await expect(page).toHaveURL(origin + redirect);
-        await expect(filter).toHaveValue('all');
-        await expect(search).toHaveValue(save === draftSave ? 'first name' : '');
-        await expect(row.locator('[role=alert]')).toBeInViewport();
-        await expect(changeButton(row)).toBeFocused();
-        await expect(changeButton(row)).toHaveAccessibleDescription('Invalid setting value.');
+        await expect(filter).toHaveValue(status === 'draft' ? 'draft' : 'all');
+        await expect(search).toHaveValue(retained);
+        for (const { key, message } of rejected) {
+            const row = rowFor(page, key);
+            await expect(row.locator('[role=alert]')).toBeVisible();
+            await expect(changeButton(row)).toHaveAccessibleDescription(message);
+        }
+        const first = rowFor(page, rejected[0].key);
+        await expect(first.locator('[role=alert]')).toBeInViewport();
+        await expect(changeButton(first)).toBeFocused();
         await expect(dirtyRows(page)).toHaveCount(0);
         await page.keyboard.press('Enter');
-        await expect(row.locator('input.setting-value')).toBeFocused();
-        expect(posts).toEqual([post(destination, {
-            ...settingsFields, 'Changes.Index': token, [`Changes[${token}].Key`]: key,
-            [`Changes[${token}].Operation`]: 'Upsert', [`Changes[${token}].Value`]: value
-        })]);
+        await expect(first.locator('input.setting-value')).toBeFocused();
+        expect(posts).toEqual([{ path: destination, fields: fields.sort() }]);
     });
 }
 

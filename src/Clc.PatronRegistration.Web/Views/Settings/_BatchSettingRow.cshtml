@@ -19,9 +19,7 @@
     var idleHasValue = baselineMode == "customize" ? customValue is not null : Model.HasInheritedValue;
     var idleText = SettingValuePresentation.FriendlyValue(definition, idleValue, idleHasValue);
     var searchText = $"{definition.DisplayName} {definition.Key} {definition.Description} {idleText}".ToLowerInvariant();
-    var settingsError = ViewData["SettingsError"] as string;
-    var settingsErrorKey = ViewData["SettingsErrorKey"] as string;
-    var validationError = string.Equals(definition.Key, settingsErrorKey, StringComparison.OrdinalIgnoreCase) ? settingsError : null;
+    var validationError = Model.ValidationError;
     var validationErrorId = string.IsNullOrWhiteSpace(validationError) ? null : $"{token}-validation-error";
     var inheritedSource = Model.InheritedSourceDescription ?? Model.SourceDescription;
     var inheritedSourceLabel = string.IsNullOrWhiteSpace(inheritedSource) ? "inherited" : inheritedSource;

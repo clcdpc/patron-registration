@@ -151,6 +151,7 @@ public sealed class SettingsController(
         var draft = repository.GetActiveDraft(target, formCode);
         var resolver = new SettingsResolver();
         var visibleSettings = catalog.All.Where(setting => principal.IsGlobal || !setting.IsSensitive).ToList();
+        var errors = TempData["SettingErrors"] as IReadOnlyDictionary<string, string>;
         var rows = new List<SettingRowViewModel>(visibleSettings.Count);
 
         for (var index = 0; index < visibleSettings.Count; index++)
@@ -204,7 +205,8 @@ public sealed class SettingsController(
                 inheritedAsset,
                 inheritedAssetMissing,
                 inheritedResolution is null ? null : DescribeSource(inheritedResolution, cacheSnapshot),
-                DraftRevision: draft?.Revision));
+                DraftRevision: draft?.Revision,
+                ValidationError: errors?.GetValueOrDefault(definition.Key)));
         }
 
         var formCodes = formCodeAvailability.GetAvailable(libraryId).ToList();
@@ -329,10 +331,6 @@ public sealed class SettingsController(
         if (!ModelState.IsValid)
         {
             repository.WriteAudit("ValidationFailed", false, CreateAudit(request.OrganizationId, request.FormCode), "One or more setting values were invalid.");
-            TempData["SettingsError"] = string.Join(" ", ModelState.Values.SelectMany(value => value.Errors).Select(error => error.ErrorMessage));
-            var invalidSettingKey = request.Changes.Select(change => change.Key).FirstOrDefault(ModelState.ContainsKey);
-            TempData["SettingsErrorKey"] = invalidSettingKey;
-            TempData["SettingsErrorGroup"] = invalidSettingKey?.Split('.')[0];
             return RedirectToAction(nameof(Index), new { organizationId = request.OrganizationId, formCode = request.FormCode });
         }
 
@@ -374,10 +372,6 @@ public sealed class SettingsController(
         if (!ModelState.IsValid)
         {
             repository.WriteAudit("ValidationFailed", false, CreateAudit(request.OrganizationId, request.FormCode), "Shared draft changes were invalid.", request.ExpectedDraftId);
-            TempData["SettingsError"] = string.Join(" ", ModelState.Values.SelectMany(value => value.Errors).Select(error => error.ErrorMessage));
-            var invalidSettingKey = request.Changes.Select(change => change.Key).FirstOrDefault(ModelState.ContainsKey);
-            TempData["SettingsErrorKey"] = invalidSettingKey;
-            TempData["SettingsErrorGroup"] = invalidSettingKey?.Split('.')[0];
             return RedirectToAction(nameof(Index), new { organizationId = request.OrganizationId, formCode = request.FormCode });
         }
         try
@@ -1123,19 +1117,30 @@ public sealed class SettingsController(
         }
     }
 
-    private List<SettingMutation> ValidateMutations(IEnumerable<SettingMutationInput> inputs, int organizationId, string formCode)
+    private List<SettingMutation> ValidateMutations(IReadOnlyList<SettingMutationInput> inputs, int organizationId, string formCode)
     {
         var result = new List<SettingMutation>();
+        // Binding messages can echo submitted values. Redirect only messages produced here, using authorized catalog keys.
+        var errors = new List<(string Key, string Message)>();
+        if (!ModelState.IsValid)
+        {
+            errors.Add(("", "One or more submitted fields were invalid."));
+        }
+        if (inputs.Count == 0)
+        {
+            errors.Add(("", "Submit at least one setting change."));
+        }
+
         foreach (var input in inputs)
         {
-            if (!catalog.TryGet(input.Key, out var definition) || !authorization.CanManage(User, organizationId, definition.IsSensitive))
+            if (string.IsNullOrEmpty(input.Key) || !catalog.TryGet(input.Key, out var definition) || !authorization.CanManage(User, organizationId, definition.IsSensitive))
             {
-                ModelState.AddModelError(input.Key, "One or more submitted settings are unrecognized or inaccessible.");
+                errors.Add(("", "One or more submitted settings are unrecognized or inaccessible."));
                 continue;
             }
             if (!DraftOperationValidation.TryParseSupported(input.Operation, out var operation))
             {
-                ModelState.AddModelError(input.Key, "Invalid operation.");
+                errors.Add((definition.Key, "Invalid operation."));
                 continue;
             }
             var normalizedValue = operation == DraftOperation.Upsert
@@ -1144,7 +1149,7 @@ public sealed class SettingsController(
             var error = operation == DraftOperation.Upsert ? definition.Validate(normalizedValue) : null;
             if (error is not null)
             {
-                ModelState.AddModelError(input.Key, error);
+                errors.Add((definition.Key, error));
                 continue;
             }
             if (operation == DraftOperation.Upsert && definition.ValueType == SettingValueType.Image)
@@ -1152,15 +1157,29 @@ public sealed class SettingsController(
                 if (!int.TryParse(normalizedValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var assetId) ||
                     assetAuthorization.GetAuthorizedMetadata(assetId, organizationId, formCode) is null)
                 {
-                    ModelState.AddModelError(input.Key, "The uploaded image is missing or is not available in this settings scope.");
+                    errors.Add((definition.Key, "The uploaded image is missing or is not available in this settings scope."));
                     continue;
                 }
             }
             result.Add(new SettingMutation(input.Key, operation, normalizedValue));
         }
-        if (result.Count == 0)
+
+        if (errors.Count > 0)
         {
-            ModelState.AddModelError("changes", "Submit at least one setting change.");
+            var messages = errors.GroupBy(error => error.Key)
+                .ToDictionary(group => group.Key, group => string.Join(" ", group.Select(error => error.Message).Distinct()));
+            foreach (var (key, message) in messages)
+            {
+                ModelState.AddModelError(key, message);
+            }
+            if (messages.Remove("", out var generalError))
+            {
+                TempData["SettingsError"] = generalError;
+            }
+            if (messages.Count > 0)
+            {
+                TempData["SettingErrors"] = messages;
+            }
         }
         return result;
     }

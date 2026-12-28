@@ -72,9 +72,7 @@
         : definition.Key.Equals("reset_seconds", StringComparison.OrdinalIgnoreCase)
             ? SettingDefinition.MaximumResetSeconds.ToString(CultureInfo.InvariantCulture)
             : null;
-    var settingsError = ViewData["SettingsError"] as string;
-    var settingsErrorKey = ViewData["SettingsErrorKey"] as string;
-    var validationError = string.Equals(definition.Key, settingsErrorKey, StringComparison.OrdinalIgnoreCase) ? settingsError : null;
+    var validationError = Model.ValidationError;
     var validationErrorId = string.IsNullOrWhiteSpace(validationError) ? null : $"{token}-validation-error";
     var revertLabel = Model.HasInheritedValue ? (isImage ? $"Revert to {inheritedSourceLabel} image…" : $"Revert to {inheritedSourceLabel} value…") : "Remove customization…";
     var idleAsset = hasDraftOperation

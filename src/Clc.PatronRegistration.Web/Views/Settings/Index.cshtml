@@ -15,11 +15,7 @@
         groups.Insert(0, (SettingGroup.Alert, "Validation messages"));
     }
     var settingsError = TempData["SettingsError"] as string;
-    var settingsErrorKey = TempData["SettingsErrorKey"] as string;
-    var settingsErrorGroup = TempData["SettingsErrorGroup"] as string;
     var settingsStatus = TempData["SettingsStatus"] as string;
-    ViewData["SettingsError"] = settingsError;
-    ViewData["SettingsErrorKey"] = settingsErrorKey;
     var formDisplayName = string.IsNullOrWhiteSpace(Model.FormDisplayName)
         ? Model.FormCodes.FirstOrDefault(form => form.FormCode.Equals(Model.FormCode, StringComparison.OrdinalIgnoreCase))?.DisplayName
             ?? (Model.FormCode.Length == 0 ? "Default form" : Model.FormCode)
@@ -232,8 +228,7 @@
         var rows = Model.Settings.Where(row => row.Definition.Group == SettingGroup.Ordinary && row.Definition.Category == category)
             .OrderBy(row => row.Definition.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
         if (rows.Count == 0) { continue; }
-        bool categoryOpen = rows.Any(row => row.DraftOperation is not null);
-        categoryOpen = categoryOpen || rows.Any(row => string.Equals(row.Definition.Key, settingsErrorKey, StringComparison.OrdinalIgnoreCase));
+        bool categoryOpen = rows.Any(row => row.DraftOperation is not null || row.ValidationError is not null);
         <details class="setting-category" open="@categoryOpen">
             <summary>@category.DisplayName() <span>(@rows.Count)</span></summary>
             <div class="settings-column-headings"><span>Setting</span><span>Value</span><span>Status</span></div>
@@ -247,9 +242,7 @@
     {
         var rows = Model.Settings.Where(row => row.Definition.Group == group.Item1)
             .OrderBy(row => row.Definition.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
-        bool isDynamicGroupOpen = rows.Any(row => row.DraftOperation is not null) ||
-            rows.Any(row => string.Equals(row.Definition.Key, settingsErrorKey, StringComparison.OrdinalIgnoreCase)) ||
-            string.Equals(group.Item1.ToString(), settingsErrorGroup, StringComparison.OrdinalIgnoreCase);
+        bool isDynamicGroupOpen = rows.Any(row => row.DraftOperation is not null || row.ValidationError is not null);
         <details class="dynamic-settings" open="@isDynamicGroupOpen">
             <summary>@group.Item2 <span>(@rows.Count)</span></summary>
             @if (group.Item1 == SettingGroup.Label || group.Item1 == SettingGroup.Require)

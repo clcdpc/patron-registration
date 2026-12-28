@@ -810,7 +810,7 @@ public class SettingsAdministrationTests
         StringAssert.Contains(row, "definition.IsSensitive ? string.Empty");
         Assert.IsFalse(row.Contains("<details class=\"setting-row\" open=", StringComparison.Ordinal));
         Assert.IsFalse(row.Contains("tabindex=\"-1\"", StringComparison.Ordinal));
-        StringAssert.Contains(index, "bool categoryOpen = rows.Any(row => row.DraftOperation is not null);");
+        StringAssert.Contains(index, "bool categoryOpen = rows.Any(row => row.DraftOperation is not null || row.ValidationError is not null);");
     }
 
     [TestMethod]
@@ -1932,8 +1932,6 @@ public class SettingsAdministrationTests
         StringAssert.Contains(index, "SafeHtmlPolicy.AllowedAttributes");
         StringAssert.Contains(index, "SafeHtmlPolicy.AllowedSchemes");
         StringAssert.Contains(batch, "headers=\"batch-@((isRequired ? \"required-fields\" : \"field-labels\"))-value\"");
-        StringAssert.Contains(index, "settingsErrorKey");
-        StringAssert.Contains(index, "row.Definition.Key, settingsErrorKey");
         StringAssert.Contains(partial, "setting-validation-error");
         StringAssert.Contains(partial, "aria-describedby=\"@validationErrorId\"");
         StringAssert.Contains(batch, "setting-validation-error");

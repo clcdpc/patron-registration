@@ -1182,15 +1182,15 @@
         if (search && typeof state.search === "string") search.value = state.search;
         if (statusFilter && typeof state.status === "string" && [...statusFilter.options].some((option) => option.value === state.status)) statusFilter.value = state.status;
 
-        const errorRow = document.querySelector(".setting-validation-error")?.closest(".setting-row");
-        if (errorRow) {
-            if (search && !errorRow.dataset.search.includes(search.value.trim().toLowerCase())) search.value = "";
-            if (statusFilter && !rowMatchesStatus(errorRow, statusFilter.value)) statusFilter.value = "all";
+        const errorRows = [...document.querySelectorAll(".setting-validation-error")].map(error => error.closest(".setting-row"));
+        if (errorRows.length) {
+            if (search && errorRows.some(row => !row.dataset.search.includes(search.value.trim().toLowerCase()))) search.value = "";
+            if (statusFilter && errorRows.some(row => !rowMatchesStatus(row, statusFilter.value))) statusFilter.value = "all";
             persistFilterState();
         }
         applyFilters();
         const restoredRows = restoreOpenSettingRows(state.openSettingKeys);
-        if (errorRow) errorRow.querySelector(".setting-change").focus();
+        if (errorRows.length) errorRows[0].querySelector(".setting-change").focus();
         else restoreLastOpenedSetting(state.lastOpenedSettingKey, restoredRows);
     }
 
