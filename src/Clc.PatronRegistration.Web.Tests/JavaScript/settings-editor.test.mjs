@@ -82,6 +82,7 @@ function makeRevertDialog() {
     const keep = new NodeStub();
     const affirm = new NodeStub();
     const html = new NodeStub();
+    dialog.append(html);
     const text = new NodeStub();
     const friendly = new NodeStub();
     const image = new NodeStub();
@@ -234,7 +235,11 @@ function makeRow({ key = "registration_text", valueType = "shortstring", baselin
     const editorSurface = new NodeStub(); editorSurface.hidden = true;
     const idleText = new NodeStub(); idleText.textContent = baselineMode === "inherit" ? (inheritedValue || "Not configured") : String(baselineValue || "Blank");
     const idleHtml = valueType === "html" ? new NodeStub() : null;
-    if (idleHtml) { idleHtml.srcdoc = baselineMode === "inherit" ? inheritedValue : baselineValue; idleHtml.hidden = !idleHtml.srcdoc; }
+    if (idleHtml) {
+        idleHtml.srcdoc = baselineMode === "inherit" ? inheritedValue : baselineValue;
+        idleHtml.hidden = !idleHtml.srcdoc;
+        idleSurface.append(idleHtml);
+    }
     idleSurface.querySelector = (selector) => selector === "[data-idle-html]" ? idleHtml : selector === "[data-idle-text]" ? idleText : null;
     editorSurface.querySelector = () => null;
     const editorValue = baselineMode === "customize" ? baselineValue : inheritedValue;

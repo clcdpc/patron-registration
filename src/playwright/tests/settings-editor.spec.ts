@@ -907,6 +907,83 @@ for (const [id, value, query] of [
     });
 }
 
+test('Back and Forward restore the loaded organization and form for both save actions', async ({ page }) => {
+    const branch = 'http://fixture.test/context?organizationId=21';
+    const alternate = branch + '&formCode=alternate';
+    for (const [url, code] of [[branch, ''], [alternate, 'alternate']]) {
+        const body = markup
+            .replace('value="12" selected', 'value="12"').replace('value="21">Branch', 'value="21" selected>Branch')
+            .replace('value="registration" selected', 'value="registration"').replace(`value="${code}">`, `value="${code}" selected>`)
+            .replaceAll('name="OrganizationId" value="12"', 'name="OrganizationId" value="21"')
+            .replaceAll('name="FormCode" value="registration"', `name="FormCode" value="${code}"`);
+        await page.route(url, route => route.fulfill({ contentType: 'text/html', body }));
+    }
+
+    // Reproduce stale form restoration independently of each engine's cache policy.
+    await page.addInitScript(() => window.addEventListener('pageshow', event => {
+        if (!event.persisted && (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type !== 'back_forward') return;
+        const form = document.querySelector<HTMLSelectElement>('#form-code-scope');
+        if (form) {
+            document.querySelector<HTMLSelectElement>('#organization-scope')!.value = '12';
+            form.value = 'registration';
+            form.disabled = true;
+        }
+    }));
+    await page.locator('#organization-scope').selectOption('21');
+    await expect(page).toHaveURL(branch);
+    await expectContext(page, '21', '');
+    await page.locator('#form-code-scope').selectOption('alternate');
+    await expect(page).toHaveURL(alternate);
+    await expectContext(page, '21', 'alternate');
+
+    for (const [direction, url, code] of [['back', branch, ''], ['forward', alternate, 'alternate']]) {
+        if (direction === 'back') await page.goBack();
+        else await page.goForward();
+        await expect(page).toHaveURL(url);
+        await expectContext(page, '21', code);
+        await applyLabel(page);
+        await expectSingleUpsert(page, 'setting-28', 'label.NameFirst', 'Given name', 'Given name', { ...settingsFields, OrganizationId: '21', FormCode: code });
+        await discardChanges(page, 1);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(branch);
+    await page.goBack();
+    await expect(page).toHaveURL(fixtureUrl);
+    await expectContext(page, '12', 'registration');
+});
+
+test('sandboxed preview updates and Revert dismissal leave a single Back step', async ({ page }) => {
+    const previous = 'http://fixture.test/previous';
+    await page.route(previous, route => route.fulfill({ contentType: 'text/html', body: '<p>Previous page</p>' }));
+    await page.goto(previous);
+    const length = await page.evaluate(() => history.length);
+    await page.goto(fixtureUrl);
+    const html = rowFor(page, 'custom_form_footer_html');
+    const frame = html.locator('iframe[data-idle-html][sandbox=""]');
+    const preview = frame.contentFrame().locator('body');
+    await expect(preview).toContainText('Draft line one');
+    await changeButton(html).click();
+    await applyButton(html).click();
+    await expect(dirtyRows(page)).toHaveCount(0);
+    await changeButton(html).click();
+    await html.locator('textarea').fill('<p onclick="test()">Changed</p>');
+    await applyButton(html).click();
+    await expect(preview).toHaveText('Changed');
+    await expect(frame).toHaveAttribute('srcdoc', '<p>Changed</p>');
+    await discardChanges(page, 1);
+    await expect(preview).toContainText('Draft line one');
+    await revertButton(html).click();
+    await expect(page.frameLocator('#revert-confirm iframe[sandbox=""]').locator('body')).toHaveText('Inherited footer');
+    await page.keyboard.press('Escape');
+    await expect(revertButton(html)).toBeFocused();
+    await revertButton(rowFor(page, 'custom_heading')).click();
+    await expect(page.locator('[data-revert-html]')).toBeHidden();
+    await page.locator('[data-revert-keep]').click();
+    expect(await page.evaluate(() => history.length)).toBe(length + 1);
+    await page.goBack();
+    await expect(page).toHaveURL(previous);
+});
+
 test('first draft click posts once, then live saves each require their own confirmation', async ({ page }) => {
     const posts = await capturePosts(page);
     await applyLabel(page);

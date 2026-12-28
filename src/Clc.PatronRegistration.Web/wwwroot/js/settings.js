@@ -323,6 +323,18 @@
         return escapeHtmlPreview(source);
     }
 
+    function updateHtmlPreview(frame, value) {
+        const source = sanitizeHtmlPreview(value);
+        if (frame.srcdoc === source) return;
+
+        // Navigating an attached iframe adds steps to the page's Back history.
+        const parent = frame.parentElement;
+        const next = frame.nextSibling;
+        frame.remove();
+        frame.srcdoc = source;
+        parent.insertBefore(frame, next);
+    }
+
     function safeBrowserSummary(row, value, operation) {
         if (operation === "RemoveOverride") return row?.dataset?.hasInherited === "true" ? "Use inherited value" : "Remove customization";
         if (row?.dataset?.sensitive === "true") return "Replacement entered";
@@ -408,7 +420,7 @@
         if (html) {
             const htmlValue = useInherited ? row?.dataset?.inheritedHtml || inheritedValue : value;
             html.hidden = !hasValue || !htmlValue;
-            html.srcdoc = sanitizeHtmlPreview(htmlValue);
+            updateHtmlPreview(html, htmlValue);
         }
         if (text) {
             text.hidden = Boolean(html && !html.hidden);
@@ -476,7 +488,6 @@
         const none = revertDialog.querySelector?.("[data-revert-none]");
         const sensitive = revertDialog.querySelector?.("[data-revert-sensitive]");
         [html, text, friendly, image, none, sensitive].forEach((element) => { if (element) element.hidden = true; });
-        if (html) html.srcdoc = "";
         const preview = image?.querySelector?.("[data-revert-image-preview]");
         if (preview) {
             preview.hidden = true;
@@ -529,7 +540,7 @@
             if (file) file.textContent = row.dataset.imageInheritedFileName || (row.dataset.imageInheritedMissing === "true" ? "Inherited image is missing." : "No image configured.");
             if (imageTarget) imageTarget.hidden = false;
         } else if (row?.dataset?.inheritedHtml) {
-            if (html) { html.srcdoc = sanitizeHtmlPreview(row.dataset.inheritedHtml); html.hidden = false; }
+            if (html) { updateHtmlPreview(html, row.dataset.inheritedHtml); html.hidden = false; }
         } else if (row?.dataset?.valueType === "longstring" || row?.dataset?.valueType === "emailtemplate") {
             if (text) { text.textContent = row.dataset.inheritedValue || "Blank"; text.hidden = false; }
         } else if (friendly) {
