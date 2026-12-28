@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -20,6 +20,7 @@ async function loadSettingsFixture(page: Page) {
 
 const rowFor = (page: Page, key: string) => page.locator(`[data-setting-key="${key}"]`);
 const dirtyRows = (page: Page) => page.locator('.setting-row[data-dirty="true"]');
+const changeButton = (row: ReturnType<typeof rowFor>) => row.getByRole('button', { name: /^Change\b/ });
 const revertButton = (row: ReturnType<typeof rowFor>) => row.locator('.setting-revert');
 const applyButton = (row: ReturnType<typeof rowFor>) => row.getByRole('button', { name: /^Apply(?: changes)?/ });
 const cancelButton = (row: ReturnType<typeof rowFor>) => row.getByRole('button', { name: /^Cancel editing|^Cancel$/ });
@@ -90,7 +91,7 @@ test('idle customized HTML is rendered and Change swaps the same region to sourc
     await expect(source).toBeHidden();
     await expect(row.locator('.setting-html-value-preview')).toHaveCount(1);
 
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await expect(row.locator('.setting-value-surface:visible')).toHaveCount(1);
     await expect(idle).toBeHidden();
     await expect(editor).toBeVisible();
@@ -102,7 +103,7 @@ test('idle customized HTML is rendered and Change swaps the same region to sourc
 
 test('dirty HTML summaries show proposed raw source and discard restores the loaded baseline', async ({ page }) => {
     const custom = rowFor(page, 'welcome_email_template_html');
-    await custom.getByRole('button', { name: 'Change' }).click();
+    await changeButton(custom).click();
     await custom.locator('#welcome-html-value').fill('<p>Updated registration message with <strong>new details</strong>.</p>');
     await expect(custom).toHaveAttribute('data-dirty', 'false');
     await expect(custom.locator('.summary-value')).toHaveText('<p>Hello, {{NameFirst}}.</p>');
@@ -112,7 +113,7 @@ test('dirty HTML summaries show proposed raw source and discard restores the loa
     await expect(custom.locator('.summary-value')).toHaveText('<p>Hello, {{NameFirst}}.</p>');
 
     const draft = rowFor(page, 'custom_form_footer_html');
-    await draft.getByRole('button', { name: 'Change' }).click();
+    await changeButton(draft).click();
     await draft.locator('#footer-value').fill('<p>Updated shared-draft footer</p>');
     await expect(draft).toHaveAttribute('data-dirty', 'false');
     await applyButton(draft).click();
@@ -125,7 +126,7 @@ test('plain long text uses a readable surface then the same textarea while editi
     const row = rowFor(page, 'registration_text');
     await expect(row.locator('[data-idle-text]')).toContainText('Line one');
     await expect(row.locator('textarea.setting-value')).toBeHidden();
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await expect(row.locator('[data-idle-surface]')).toBeHidden();
     await expect(row.locator('[data-editor-surface]')).toBeVisible();
     await expect(row.locator('textarea.setting-value')).toBeFocused();
@@ -155,7 +156,7 @@ test('inherited Change stays temporary until Apply, then creates an Upsert', asy
     await expect(row.locator('.setting-scope-status')).toHaveText('Inherited from Main Library');
     await expect(revertButton(row)).toBeHidden();
 
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await expect(value).toBeFocused();
     await expect(value).toHaveValue('Scan ID');
     await expect(row).toHaveAttribute('data-dirty', 'false');
@@ -200,14 +201,14 @@ test('Revert then Change preserves RemoveOverride on local Cancel and unchanged 
     await expect(row.locator('.operation')).toHaveValue('RemoveOverride');
     await expect(row).toHaveAttribute('data-dirty', 'true');
 
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await cancelButton(row).click();
     const editCancel = page.locator('#edit-cancel-dialog');
     await editCancel.getByRole('button', { name: 'Discard edits' }).click();
     await expect(row.locator('.operation')).toHaveValue('RemoveOverride');
     await expect(row).toHaveAttribute('data-dirty', 'true');
 
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await applyButton(row).click();
     await expect(row.locator('.operation')).toHaveValue('Upsert');
     await expect(row.locator('.setting-value-binding')).toHaveValue('Inherited heading');
@@ -227,7 +228,7 @@ test('affirming Revert creates only a browser RemoveOverride and review describe
     await expect(row.locator('[data-idle-surface]')).toBeVisible();
     await expect(row.locator('[data-editor-surface]')).toBeHidden();
     await expect(row.locator('[data-idle-text]')).toHaveText('Inherited heading');
-    await expect(row.getByRole('button', { name: 'Change' })).toBeFocused();
+    await expect(changeButton(row)).toBeFocused();
 
     await page.getByRole('button', { name: 'Review 1 change' }).click();
     const review = page.locator('#save-confirm');
@@ -292,7 +293,7 @@ test('shared-draft Upsert and RemoveOverride rows use one surface and preserve d
 
     await expect(upsert.locator('[data-idle-surface]')).toBeVisible();
     await expect(upsert.locator('.setting-scope-status')).toHaveText('Shared draft');
-    await upsert.getByRole('button', { name: 'Change' }).click();
+    await changeButton(upsert).click();
     await expect(upsert).toHaveAttribute('data-dirty', 'false');
     await upsert.locator('#footer-value').fill('<p>Browser draft</p>');
     await expect(upsert).toHaveAttribute('data-dirty', 'false');
@@ -301,7 +302,7 @@ test('shared-draft Upsert and RemoveOverride rows use one surface and preserve d
 
     await expect(remove.locator('[data-idle-text]')).toHaveText('Inherited heading');
     await expect(remove.locator('.setting-scope-status')).toHaveText('Shared draft — use inherited value');
-    await remove.getByRole('button', { name: 'Change' }).click();
+    await changeButton(remove).click();
     await expect(remove).toHaveAttribute('data-dirty', 'false');
     await expect(remove.locator('.operation')).toHaveValue('RemoveOverride');
     await expect(remove.locator('.setting-value-binding')).toBeDisabled();
@@ -324,7 +325,7 @@ test('batch labels and required values swap controls in place', async ({ page })
     const required = rowFor(page, 'require.EmailAddress');
     await expect(label.locator('[data-idle-text]')).toHaveText('First name');
     await expect(label.locator('.batch-settings')).toHaveCount(0);
-    await label.getByRole('button', { name: 'Change' }).click();
+    await changeButton(label).click();
     await expect(label.locator('[data-idle-surface]')).toBeHidden();
     await expect(label.locator('.batch-label-input input')).toBeFocused();
     await label.locator('.batch-label-input input').fill('Given name');
@@ -333,7 +334,7 @@ test('batch labels and required values swap controls in place', async ({ page })
     await expect(label).toHaveAttribute('data-dirty', 'true');
 
     await expect(required.locator('[data-idle-text]')).toHaveText('Optional');
-    await required.getByRole('button', { name: 'Change' }).click();
+    await changeButton(required).click();
     await expect(required.locator('[data-editor-surface]')).toBeVisible();
     await expect(required.getByRole('radio', { name: 'Required', exact: true })).toBeEnabled();
     await required.getByRole('radio', { name: 'Required', exact: true }).check();
@@ -341,6 +342,10 @@ test('batch labels and required values swap controls in place', async ({ page })
     await applyButton(required).click();
     await expect(required).toHaveAttribute('data-dirty', 'true');
     await expect(required.locator('.operation')).toHaveValue('Upsert');
+    await page.locator('[data-review-pending]').click();
+    await expect(page.locator('#save-confirm tbody .review-baseline-column')).toHaveText(['Legal first name', 'Required']);
+    await expect(page.locator('#save-confirm tbody .review-pending-column')).toHaveText(['Given name', 'Customize here: Required']);
+    await page.locator('#cancel-save').click();
     await discardChanges(page, 2);
 });
 
@@ -348,7 +353,7 @@ test('image Change and Revert retain upload validation while previewing the inhe
     await page.route('**/settings/assets/upload', async (route) => {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ assetId: 77, fileName: 'replacement.png', previewUrl: '/settings/assets/77' }) });
     });
-    const row = rowFor(page, 'header_image');
+    const row = rowFor(page, 'header_image_asset_id');
     await row.getByRole('button', { name: 'Change image' }).click();
     await row.locator('.image-file').setInputFiles({ name: 'replacement.png', mimeType: 'image/png', buffer: Buffer.from('png') });
     await expect(row.locator('.image-upload-status')).toHaveText('replacement.png is ready to save.');
@@ -374,7 +379,7 @@ test('image Change and Revert retain upload validation while previewing the inhe
 test('page-level Discard restores idle rendered output after edits and a confirmed revert', async ({ page }) => {
     const html = rowFor(page, 'custom_form_footer_html');
     const custom = rowFor(page, 'custom_heading');
-    await html.getByRole('button', { name: 'Change' }).click();
+    await changeButton(html).click();
     await html.locator('#footer-value').fill('<p>Temporary HTML</p>');
     await applyButton(html).click();
     await custom.getByRole('button', { name: 'Revert to inherited value…' }).click();
@@ -394,10 +399,10 @@ test('page-level Discard restores idle rendered output after edits and a confirm
 test('review keeps semantic pending changes as the before/after comparison surface', async ({ page }) => {
     const customized = rowFor(page, 'custom_heading');
     const inherited = rowFor(page, 'drivers_license_button_text');
-    await customized.getByRole('button', { name: 'Change' }).click();
+    await changeButton(customized).click();
     await customized.locator('#custom-heading-value').fill('Browser heading');
     await applyButton(customized).click();
-    await inherited.getByRole('button', { name: 'Change' }).click();
+    await changeButton(inherited).click();
     await expect(dirtyRows(page)).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Review 1 change' })).toBeVisible();
     await applyButton(inherited).click();
@@ -420,7 +425,7 @@ test('review keeps semantic pending changes as the before/after comparison surfa
 
 test('HTML review compares compact raw source instead of generic configured labels', async ({ page }) => {
     const row = rowFor(page, 'welcome_email_template_html');
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await row.locator('#welcome-html-value').fill('<p>New registration message</p>');
     await applyButton(row).click();
     await page.getByRole('button', { name: 'Review 1 change' }).click();
@@ -435,7 +440,7 @@ test('HTML review compares compact raw source instead of generic configured labe
 
     const hostile = rowFor(page, 'long_hostile_html');
     const hostileSource = '<p>Review literal <img src=x onerror="alert(1)"><strong>markup</strong></p>';
-    await hostile.getByRole('button', { name: 'Change' }).click();
+    await changeButton(hostile).click();
     await hostile.locator('#long-hostile-html-value').fill(hostileSource);
     await applyButton(hostile).click();
     await page.getByRole('button', { name: 'Review 1 change' }).click();
@@ -462,7 +467,7 @@ test('sensitive shared-draft RemoveOverride follows the draft baseline without e
     await expect(inherited.locator('[data-idle-text]')).toHaveText('Configured');
     await expect(page.locator('body')).not.toContainText('super-secret');
 
-    await noInherited.getByRole('button', { name: 'Change' }).click();
+    await changeButton(noInherited).click();
     await expect(noInherited.locator('[data-editor-surface]')).toBeVisible();
     await expect(noInherited.locator('input.setting-value')).toHaveValue('');
     await noInherited.locator('input.setting-value').fill('temporary-secret');
@@ -477,7 +482,7 @@ test('sensitive shared-draft RemoveOverride follows the draft baseline without e
     await discardChanges(page, 1);
     await expect(noInherited.locator('[data-idle-text]')).toHaveText('Not configured');
 
-    await inherited.getByRole('button', { name: 'Change' }).click();
+    await changeButton(inherited).click();
     await expect(inherited.locator('[data-editor-surface]')).toBeVisible();
     await expect(inherited.locator('input.setting-value')).toHaveValue('');
     await inherited.locator('input.setting-value').fill('another-temporary-secret');
@@ -522,7 +527,7 @@ test('Escape on the revert dialog is the safe Keep current value action', async 
 
 test('Cancel uses an outcome-labeled confirmation and preserves an active edit on Escape', async ({ page }) => {
     const row = rowFor(page, 'custom_heading');
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await row.locator('#custom-heading-value').fill('Temporary heading');
     await expect(row).toHaveAttribute('data-dirty', 'false');
     await cancelButton(row).click();
@@ -545,7 +550,7 @@ test('invalid native Apply keeps the editor open and leaves the applied value un
     const row = rowFor(page, 'custom_heading');
     const value = row.locator('#custom-heading-value');
     await value.evaluate((element) => { element.required = true; });
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await value.fill('');
     await applyButton(row).click();
     await expect(row.locator('[data-editor-surface]')).toBeVisible();
@@ -561,7 +566,7 @@ test('context guard allows an untouched editor and prompts for a modified buffer
     const row = rowFor(page, 'custom_heading');
     const scope = page.locator('#organization-scope');
     const dialog = page.locator('#unsaved-changes-dialog');
-    await row.getByRole('button', { name: 'Change' }).click();
+    await changeButton(row).click();
     await scope.selectOption('branch');
     await expect(dialog).toBeHidden();
 
@@ -581,4 +586,311 @@ test('narrow settings layouts keep the single surface inside the viewport', asyn
         await expect(rowFor(page, 'registration_text').locator('.setting-value-surface:visible')).toHaveCount(1);
         await expect(rowFor(page, 'label.NameFirst').locator('.setting-scope-actions')).toBeVisible();
     }
+});
+
+const scope = { __RequestVerificationToken: 'fixture', OrganizationId: '12', FormCode: 'registration', ExpectedDraftRevision: '3' };
+const settingsFields = { ...scope, ExpectedVersion: '9', ExpectedDraftId: '7' };
+const draftSave = '[data-submit-kind="draft"]';
+const liveSave = '[data-review-title]';
+
+function post(path: string, fields: Record<string, string>) {
+    return { path, fields: Object.entries(fields).sort() };
+}
+
+async function capturePosts(page: Page) {
+    const posts: ReturnType<typeof post>[] = [];
+    await page.route('http://fixture.test/**', async route => {
+        const request = route.request();
+        if (request.method() === 'POST') {
+            posts.push({ path: new URL(request.url()).pathname, fields: [...new URLSearchParams(request.postData()!)].sort() });
+        }
+        await route.fulfill({ status: 204 });
+    });
+    return posts;
+}
+
+async function applyLabel(page: Page) {
+    const row = rowFor(page, 'label.NameFirst');
+    await changeButton(row).click();
+    await row.locator('.setting-value').fill('Given name');
+    await applyButton(row).click();
+}
+
+const labelFields = {
+    ...settingsFields, 'Changes.Index': 'setting-28', 'Changes[setting-28].Key': 'label.NameFirst',
+    'Changes[setting-28].Operation': 'Upsert', 'Changes[setting-28].Value': 'Given name'
+};
+
+test('first draft click posts once, then live saves each require their own confirmation', async ({ page }) => {
+    const posts = await capturePosts(page);
+    await applyLabel(page);
+    await page.locator(draftSave).click();
+    const draft = post('/settings/drafts/changes', labelFields);
+    await expect.poll(() => posts).toEqual([draft]);
+
+    const dialog = page.locator('#save-confirm');
+    await page.locator(liveSave).click();
+    await expect(dialog.locator('tbody .review-baseline-column')).toHaveText('Legal first name');
+    await expect(dialog.locator('tbody .review-pending-column')).toHaveText('Given name');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(liveSave)).toBeFocused();
+    await page.locator(liveSave).press('Enter');
+    await expect(page.locator('#confirm-save')).toBeFocused();
+    expect(posts).toEqual([draft]);
+    await page.locator('#confirm-save').click();
+    const live = post('/settings/direct-save', labelFields);
+    await expect.poll(() => posts).toEqual([draft, live]);
+    await page.locator(liveSave).click();
+    await expect(dialog).toBeVisible();
+    expect(posts).toEqual([draft, live]);
+});
+
+test('cancelled submissions grant no approval for a later live save', async ({ page }) => {
+    const posts = await capturePosts(page);
+    await applyLabel(page);
+    await page.locator(liveSave).click();
+    await page.evaluate(() => document.addEventListener('submit', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, { capture: true, once: true }));
+    await page.locator('#confirm-save').click();
+    await page.locator(liveSave).click();
+    await expect(page.locator('#confirm-save')).toBeVisible();
+    expect(posts).toEqual([]);
+    await page.locator('#confirm-save').click();
+    await expect.poll(() => posts).toEqual([post('/settings/direct-save', labelFields)]);
+});
+
+test('Enter stays in temporary editors, while explicit draft removal submits only the chosen key', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const label = rowFor(page, 'label.NameFirst');
+    const input = label.locator('input.setting-value');
+    await changeButton(label).click();
+    await input.press('Enter');
+    await expect(input).toBeFocused();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await input.fill('Temporary');
+    await input.press('Enter');
+    const ip = rowFor(page, 'show_dl_ips');
+    await changeButton(ip).click();
+    await ip.locator('.ip-prefix-add').click();
+    await ip.locator('.ip-prefix-input').last().press('Enter');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    expect(posts).toEqual([]);
+
+    await applyButton(label).click();
+    const remove = rowFor(page, 'require.EmailAddress').locator('[name="settingKey"]');
+    await remove.press('Enter');
+    await page.locator('#unsaved-changes-dialog [data-dialog-cancel]').click();
+    await expect(remove).toBeFocused();
+    expect(posts).toEqual([]);
+    await remove.click();
+    await page.locator('[data-guard-discard]').click();
+    await expect.poll(() => posts).toEqual([post('/settings/drafts/7/changes/remove', { ...settingsFields, settingKey: 'require.EmailAddress' })]);
+});
+
+test('publish and clean draft removal each post once to their own action', async ({ page }) => {
+    const posts = await capturePosts(page);
+    await rowFor(page, 'custom_form_footer_html').locator('[name="settingKey"]').click();
+    const remove = post('/settings/drafts/7/changes/remove', { ...settingsFields, settingKey: 'custom_form_footer_html' });
+    await expect.poll(() => posts).toEqual([remove]);
+    await applyLabel(page);
+    await page.locator('[data-open-dialog]').click();
+    await page.locator('[data-guard-discard]').click();
+    await expect(page.locator('#publish-draft-review')).toBeVisible();
+    expect(posts).toEqual([remove]);
+    await page.locator('#publish-draft-review [type="submit"]').click();
+    await expect.poll(() => posts).toEqual([remove, post('/settings/drafts/7/commit', {
+        __RequestVerificationToken: 'fixture', organizationId: '12', formCode: 'registration', ExpectedDraftRevision: '3'
+    })]);
+});
+
+test('preview creation validates branch and confirms only live submitters even after discard or failed validation', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const branch = page.locator('[name="OperationalBranchId"]');
+    const safe = page.locator('[name="AllowLiveSubmission"][value="false"]');
+    const live = page.locator('[name="AllowLiveSubmission"][value="true"]');
+    const confirm = page.locator('[data-confirm-live-preview]');
+    const preview = (mode: string) => post('/settings/drafts/7/preview-links', { ...scope, OperationalBranchId: '21', AllowLiveSubmission: mode });
+    await safe.click();
+    await expect(branch).toBeFocused();
+    await branch.selectOption('21');
+    await safe.click();
+    await expect.poll(() => posts).toEqual([preview('false')]);
+    await applyLabel(page);
+    await live.click();
+    await page.locator('[data-guard-discard]').click();
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(live).toBeFocused();
+    await live.click();
+    await branch.evaluate((select: HTMLSelectElement) => { select.value = ''; });
+    await confirm.click();
+    await expect(branch).toBeFocused();
+    await branch.selectOption('21');
+    await live.click();
+    await expect(confirm).toBeVisible();
+    expect(posts).toEqual([preview('false')]);
+    await confirm.click();
+    await expect.poll(() => posts).toEqual([preview('false'), preview('true')]);
+});
+
+test('replacing a safe link requires separate live confirmation after discarding edits', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const replace = page.getByRole('button', { name: 'Replace with live link' });
+    await applyLabel(page);
+    await replace.click();
+    await page.locator('[data-guard-discard]').click();
+    await page.locator('#live-preview-confirm [data-dialog-cancel]').click();
+    await expect(replace).toBeFocused();
+    expect(posts).toEqual([]);
+    await replace.click();
+    await page.locator('[data-confirm-live-preview]').click();
+    await expect.poll(() => posts).toEqual([post('/settings/preview-links/5/live-submission', {
+        __RequestVerificationToken: 'fixture', allowLiveSubmission: 'True'
+    })]);
+});
+
+test('invalid temporary controls fail Apply but cannot block or enter unrelated saves', async ({ page }) => {
+    const posts = await capturePosts(page);
+    await applyLabel(page);
+    const label = rowFor(page, 'label.NameFirst');
+    await changeButton(label).click();
+    await label.locator('input.setting-value').fill('Unapplied replacement');
+    const email = rowFor(page, 'welcome_email_address');
+    await changeButton(email).click();
+    await email.locator('input[type=email]').fill('invalid');
+    await applyButton(email).click();
+    await expect(email.locator('input[type=email]')).toBeFocused();
+    await expect(email.locator('.setting-value-binding')).toBeDisabled();
+    const required = rowFor(page, 'require.EmailAddress');
+    await changeButton(required).click();
+    await required.locator('[value=true]').check();
+    await page.locator(liveSave).click();
+    await expect(page.locator('#save-confirm tbody tr')).toHaveCount(1);
+    await expect(page.locator('#save-confirm tbody .review-pending-column')).toHaveText('Given name');
+    await page.locator('#confirm-save').click();
+    const live = post('/settings/direct-save', labelFields);
+    await expect.poll(() => posts).toEqual([live]);
+    await page.locator(draftSave).click();
+    await expect.poll(() => posts).toEqual([live, post('/settings/drafts/changes', labelFields)]);
+});
+
+test('scanner format matches catalog options case-insensitively and preserves unchanged values', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const row = rowFor(page, 'dl_format');
+    await changeButton(row).click();
+    await expect(row.locator('select')).toHaveValue('barcode');
+    await row.locator('select').selectOption('magstripe');
+    await row.locator('select').selectOption('barcode');
+    await applyButton(row).click();
+    await expect(dirtyRows(page)).toHaveCount(0);
+    await expect(row.locator('.setting-value-binding')).toHaveValue('BARCODE');
+    await revertButton(row).click();
+    await page.locator('[data-revert-affirm]').click();
+    await changeButton(row).click();
+    await expect(row.locator('select')).toHaveValue('magstripe');
+    await applyButton(row).click();
+    await expect(row.locator('[data-idle-text]')).toHaveText('Magnetic stripe');
+    await page.locator(draftSave).click();
+    await expect.poll(() => posts).toEqual([post('/settings/drafts/changes', {
+        ...settingsFields, 'Changes.Index': 'setting-25', 'Changes[setting-25].Key': 'dl_format',
+        'Changes[setting-25].Operation': 'Upsert', 'Changes[setting-25].Value': 'Magstripe'
+    })]);
+});
+
+test('unsaved filter restores visible focus when Apply or Revert removes the row', async ({ page }) => {
+    const filter = page.locator('#setting-status-filter');
+    await applyLabel(page);
+    const inherited = rowFor(page, 'drivers_license_button_text');
+    await changeButton(inherited).click();
+    await applyButton(inherited).click();
+    await filter.selectOption('unsaved');
+    const label = rowFor(page, 'label.NameFirst');
+    await changeButton(label).click();
+    await label.locator('input.setting-value').fill('First name');
+    await applyButton(label).press('Enter');
+    await expect(label).toBeHidden();
+    await expect(filter).toBeFocused();
+    await revertButton(inherited).click();
+    await page.locator('[data-revert-affirm]').press('Enter');
+    await expect(inherited).toBeHidden();
+    await expect(filter).toBeFocused();
+});
+
+test('image Cancel returns focus to a visible control before and after selection', async ({ page }) => {
+    const row = rowFor(page, 'header_image_asset_id');
+    await changeButton(row).click();
+    await cancelButton(row).click();
+    await page.keyboard.press('Escape');
+    const choose = row.locator('.image-choose-another');
+    await expect(choose).toBeVisible();
+    await expect(choose).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(cancelButton(row)).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(choose).toBeFocused();
+    await page.route('**/settings/assets/upload', route => route.fulfill({ json: { assetId: 42 } }));
+    await row.locator('.image-file').setInputFiles({ name: 'first.png', mimeType: 'image/png', buffer: Buffer.from('png') });
+    await expect(row.locator('.image-upload-status')).toContainText('ready');
+    await cancelButton(row).click();
+    await page.locator('[data-edit-cancel-keep]').click();
+    await expect(choose).toBeFocused();
+    await cancelButton(row).click();
+    await page.locator('[data-edit-cancel-discard]').click();
+    await expect(changeButton(row)).toBeFocused();
+    await expect(dirtyRows(page)).toHaveCount(0);
+});
+
+test('overlapping replacements retain the last staged image and release superseded object URLs', async ({ page }) => {
+    const posts = await capturePosts(page);
+    const uploads: Route[] = [];
+    await page.route('**/settings/assets/upload', route => { uploads.push(route); });
+    const revoked = await page.evaluateHandle(() => {
+        const urls: string[] = [];
+        const revoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = url => {
+            urls.push(url);
+            revoke(url);
+        };
+        return urls;
+    });
+    const row = rowFor(page, 'header_image_asset_id');
+    const upload = async (name: string) => {
+        const count = uploads.length;
+        await row.locator('.image-file').setInputFiles({ name, mimeType: 'image/png', buffer: Buffer.from('png') });
+        await expect.poll(() => uploads.length).toBe(count + 1);
+        const url = await row.locator('.image-pending-preview').getAttribute('src');
+        expect(url).toMatch(/^blob:/);
+        return url!;
+    };
+    await changeButton(row).click();
+    const first = await upload('first.png');
+    await uploads[0].fulfill({ json: { assetId: 77 } });
+    await expect(row.locator('.image-upload-status')).toContainText('ready');
+    const second = await upload('second.png');
+    const third = await upload('third.png');
+    await applyButton(row).click();
+    await expect(dirtyRows(page)).toHaveCount(0);
+    await page.locator('[name="OperationalBranchId"]').selectOption('21');
+    await page.locator('[name="AllowLiveSubmission"][value="false"]').click();
+    await expect(row.locator('.image-choose-another')).toBeFocused();
+    expect(posts).toEqual([]);
+    await uploads[2].fulfill({ status: 400, json: { error: 'Invalid image' } });
+    await expect(row.locator('.image-upload-status')).toContainText('first.png remains selected');
+    const late = page.waitForEvent('requestfinished', request => request.url().endsWith('/assets/upload'));
+    await uploads[1].fulfill({ json: { assetId: 88 } });
+    await late;
+    await expect(row.locator('.image-pending-preview')).toHaveAttribute('src', first);
+    await applyButton(row).click();
+    await expect(row.locator('[data-idle-image-file]')).toHaveText('first.png');
+    await expect(row.locator('[data-idle-image-preview]')).toHaveAttribute('src', first);
+    expect(await revoked.jsonValue()).toEqual([second, third]);
+    await page.locator(draftSave).click();
+    await expect.poll(() => posts).toEqual([post('/settings/drafts/changes', {
+        ...settingsFields, 'Changes.Index': 'setting-26', 'Changes[setting-26].Key': 'header_image_asset_id',
+        'Changes[setting-26].Operation': 'Upsert', 'Changes[setting-26].Value': '77'
+    })]);
+    await discardChanges(page, 1);
+    expect(await revoked.jsonValue()).toEqual([second, third, first]);
 });
