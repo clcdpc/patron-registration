@@ -410,7 +410,7 @@
         editCancelDialog._discardEdit = null;
         if (discard) discardEdit?.();
         else (row?.dataset?.editing === "true"
-            ? controls(row, ".setting-value:not(.setting-value-binding)") || controls(row, ".ip-prefix-input") || controls(row, ".image-choose-another")
+            ? controls(row, ".setting-value:not(.setting-value-binding)") || controls(row, ".ip-prefix-input, .ip-prefix-add") || controls(row, ".image-choose-another")
             : trigger)?.focus?.();
     }
 
@@ -706,14 +706,16 @@
             wrapper.append(input, remove);
             input.addEventListener("input", updateEditBuffer);
             input.addEventListener("change", updateEditBuffer);
-            remove.addEventListener("click", () => { if (!remove.disabled) { wrapper.remove(); updateEditBuffer(); } });
+            remove.addEventListener("click", () => {
+                if (remove.disabled) return;
+                const next = controls(wrapper.nextElementSibling, ".ip-prefix-input") || controls(wrapper.previousElementSibling, ".ip-prefix-input") || addPrefix;
+                wrapper.remove();
+                updateEditBuffer();
+                next.focus();
+            });
             return wrapper;
         };
         row._createPrefixRow = createPrefixRow;
-        controlsAll(row, ".ip-prefix-input").forEach((input) => {
-            input.addEventListener("input", updateEditBuffer);
-            input.addEventListener("change", updateEditBuffer);
-        });
         addPrefix?.addEventListener("click", () => {
             if (addPrefix.disabled) return;
             const wrapper = createPrefixRow();
@@ -721,11 +723,6 @@
             wrapper.children?.[0]?.focus?.();
             updateEditBuffer();
         });
-        controlsAll(row, ".ip-prefix-remove").forEach((remove) => remove.addEventListener("click", () => {
-            if (remove.disabled) return;
-            remove.closest?.(".ip-prefix-row")?.remove();
-            updateEditBuffer();
-        }));
 
         row._discardPendingChange = (options = {}) => {
             const baseline = baselineState(row);

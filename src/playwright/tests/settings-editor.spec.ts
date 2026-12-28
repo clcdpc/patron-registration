@@ -908,6 +908,62 @@ for (const [save, destination, key, token, value] of [
     });
 }
 
+test('IP prefix removal focuses the next input, previous input or Add prefix', async ({ page }) => {
+    const row = rowFor(page, 'show_dl_ips');
+    const inputs = row.locator('.ip-prefix-input');
+    const remove = row.locator('.ip-prefix-remove');
+    const add = row.locator('.ip-prefix-add');
+    const binding = row.locator('.setting-value-binding');
+    await changeButton(row).press('Enter');
+    await expect(inputs.first()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(remove.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(inputs).toBeFocused();
+    await expect(inputs).toHaveValue('192.168.');
+    await expect(binding).toBeDisabled();
+    await page.keyboard.press('Shift+Tab');
+    await expect(cancelButton(row)).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(applyButton(row)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(changeButton(row)).toBeFocused();
+    await expect(binding).toHaveValue('192.168.');
+
+    await page.keyboard.press('Enter');
+    await add.click();
+    await expect(inputs.last()).toBeFocused();
+    await inputs.last().fill('172.16.');
+    await page.keyboard.press('Tab');
+    await expect(remove.last()).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(inputs).toBeFocused();
+    await expect(inputs).toHaveValue('192.168.');
+    await page.keyboard.press('Tab');
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(add).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(cancelButton(row)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(add).toBeFocused();
+    await cancelButton(row).click();
+    await page.locator('[data-edit-cancel-discard]').click();
+    await expect(changeButton(row)).toBeFocused();
+    await expect(row.locator('[data-idle-text]')).toHaveText('192.168.');
+    await expect(binding).toHaveValue('192.168.');
+
+    await changeButton(row).click();
+    await remove.click();
+    await expect(add).toBeFocused();
+    await discardChanges(page, 1);
+    await expect(page.locator('#settings-status')).toBeFocused();
+    await expect(row.locator('[data-idle-text]')).toHaveText('10., 192.168.');
+    await expect(binding).toBeDisabled();
+    await expect(binding).toHaveValue('10.;192.168.');
+});
+
 test('Enter stays in temporary editors, while explicit draft removal submits only the chosen key', async ({ page }) => {
     const posts = await capturePosts(page);
     const label = rowFor(page, 'label.NameFirst');
