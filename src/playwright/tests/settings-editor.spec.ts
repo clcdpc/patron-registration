@@ -65,8 +65,8 @@ test('loaded rows use one readable value surface and explicit actions', async ({
     await expect(dirtyRows(page)).toHaveCount(0);
     await expect(page.locator('.settings-actions')).toBeHidden();
     await expect(page.locator('.setting-comparison, .setting-baseline-column, .setting-effective-value, .setting-scope-panel, .html-preview, .plain-text-preview')).toHaveCount(0);
-    await expect(page.locator('.setting-row .setting-change')).toHaveCount(29);
-    await expect(page.locator('.setting-row .setting-value-surface:visible')).toHaveCount(29);
+    await expect(page.locator('.setting-row .setting-change')).toHaveCount(30);
+    await expect(page.locator('.setting-row .setting-value-surface:visible')).toHaveCount(30);
     await expect(rowFor(page, 'drivers_license_button_text').locator('.setting-scope-status')).toHaveText('Inherited from Main Library');
     await expect(revertButton(rowFor(page, 'drivers_license_button_text'))).toBeHidden();
     await expect(revertButton(rowFor(page, 'custom_heading'))).toBeVisible();
@@ -760,6 +760,21 @@ async function capturePosts(page: Page) {
     return posts;
 }
 
+async function expectSingleUpsert(page: Page, token: string, key: string, value: string, review: string) {
+    const posts = await capturePosts(page);
+    const fields = {
+        ...settingsFields, 'Changes.Index': token, [`Changes[${token}].Key`]: key,
+        [`Changes[${token}].Operation`]: 'Upsert', [`Changes[${token}].Value`]: value
+    };
+    await page.locator(draftSave).click();
+    const draft = post('/settings/drafts/changes', fields);
+    await expect.poll(() => posts).toEqual([draft]);
+    await page.locator(liveSave).click();
+    await expect(page.locator('#save-confirm tbody .review-pending-column')).toHaveText(review);
+    await page.locator('#confirm-save').click();
+    await expect.poll(() => posts).toEqual([draft, post('/settings/direct-save', fields)]);
+}
+
 async function applyLabel(page: Page) {
     const row = rowFor(page, 'label.NameFirst');
     await changeButton(row).click();
@@ -1125,6 +1140,50 @@ test('replacing a live link posts false without a live confirmation', async ({ p
         __RequestVerificationToken: 'fixture', allowLiveSubmission: 'false'
     })]);
 });
+
+for (const [key, token, loaded, inherited, displayed] of [
+    ['expiration_date_years', 'setting-30', '007', '+4', '4'],
+    ['tax_rate', 'setting-17', '0.25', '1,000.25-', '-1000.25']
+]) {
+    test(`${key} retains loaded and inherited spellings across Apply`, async ({ page }) => {
+        const row = rowFor(page, key);
+        const input = row.getByRole('spinbutton');
+        await changeButton(row).click();
+        await expect(input).toHaveValue(loaded);
+        await applyButton(row).click();
+        await expect(dirtyRows(page)).toHaveCount(0);
+        await revertButton(row).click();
+        await page.locator('[data-revert-affirm]').click();
+        for (let attempt = 0; attempt < 2; attempt++) {
+            await changeButton(row).click();
+            await expect(input).toHaveValue(displayed);
+            await applyButton(row).click();
+        }
+        await expectSingleUpsert(page, token, key, inherited, inherited);
+    });
+}
+
+for (const [key, token, clear] of [
+    ['expiration_date_years', 'setting-30', false],
+    ['expiration_date_years', 'setting-30', true],
+    ['reset_seconds', 'setting-21', false]
+] as const) {
+    test(`${key} keeps typed +3 on repeated Apply${clear ? ' until explicitly cleared' : ''}`, async ({ page }) => {
+        const row = rowFor(page, key);
+        const input = row.getByRole('spinbutton');
+        await changeButton(row).click();
+        await input.fill('');
+        await input.pressSequentially('+3');
+        const typed = await input.inputValue();
+        expect(typed).toMatch(/^\+?3$/);
+        await applyButton(row).click();
+        await changeButton(row).click();
+        await expect(input).toHaveValue('3');
+        if (clear) await input.fill('');
+        await applyButton(row).click();
+        await expectSingleUpsert(page, token, key, clear ? '' : typed, clear ? 'Blank' : typed);
+    });
+}
 
 test('an incomplete optional number guards navigation until the entry is cleared', async ({ page }) => {
     const row = rowFor(page, 'add_to_record_set_id');

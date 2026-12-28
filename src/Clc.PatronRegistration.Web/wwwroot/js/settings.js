@@ -158,16 +158,35 @@
         return controlsAll(row, ".setting-value:not(.setting-value-binding):not(.ip-prefix-input)");
     }
 
+    // Number inputs reject some invariant catalog spellings on assignment, even
+    // when the browser accepts them from the keyboard. Keep the original for POST.
+    function controlSpelling(row, value) {
+        switch (row.dataset.valueType) {
+            case "enumeration": return value.toLowerCase();
+            case "integer":
+            case "nullableinteger": return value.trim().replace(/^\+/, "");
+            case "decimal": {
+                // NumberStyles.Number also permits grouping and a trailing sign.
+                let text = value.trim().replace(/,/g, "");
+                if (/[+-]$/.test(text)) text = text.slice(-1) + text.slice(0, -1).trimEnd();
+                return text.replace(/^\+/, "").replace(/\.$/, "");
+            }
+            default: return value;
+        }
+    }
+
     function editorValue(row) {
         if (controls(row, "[data-ip-prefix-editor]")) return ipPrefixValue(row);
         const booleans = booleanValueControls(row);
         if (booleans.length) return booleans.find((control) => control.checked)?.dataset?.value || booleans.find((control) => control.checked)?.value || "false";
-        const value = valueControls(row)[0]?.value ?? "";
-        if (row.dataset.valueType === "enumeration") {
+        const control = valueControls(row)[0];
+        const value = control?.value ?? "";
+        if (value && (control.type === "number" || row.dataset.valueType === "enumeration")) {
+            const spelling = controlSpelling(row, value);
             const baseline = baselineState(row);
-            if (baseline.mode === "customize" && value.toLowerCase() === baseline.value.toLowerCase()) return baseline.value;
+            if (baseline.mode === "customize" && spelling === controlSpelling(row, baseline.value)) return baseline.value;
             const applied = ensureEditorState(row).value;
-            if (value.toLowerCase() === applied.toLowerCase()) return applied;
+            if (spelling === controlSpelling(row, applied)) return applied;
         }
         return value;
     }
@@ -191,9 +210,10 @@
         }
         const control = valueControls(row)[0];
         if (!control) return;
+        const spelling = controlSpelling(row, normalized);
         if (row.dataset.valueType === "enumeration") {
-            control.value = [...control.options].find(option => option.value.toLowerCase() === normalized.toLowerCase())?.value ?? normalized;
-        } else control.value = normalized;
+            control.value = [...control.options].find(option => option.value.toLowerCase() === spelling)?.value ?? normalized;
+        } else control.value = spelling;
     }
 
     function ensureEditorState(row) {
