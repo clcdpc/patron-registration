@@ -968,6 +968,8 @@
     }
 
     function initializeRow(row, settingsForm) {
+        // A server-open disclosure can still have its initial toggle queued.
+        if (row.open) restoredSettingRows.add(row);
         if (typeof row.addEventListener === "function") row.addEventListener("toggle", () => handleSettingRowToggle(row));
         if (row.dataset?.valueType === "image") initializeImageRow(row, settingsForm);
         else initializeStandardRow(row, settingsForm);

@@ -331,6 +331,24 @@ function makeImageRow({ baselineMode = "inherit", baselineValue = "", inherited 
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test("a queued toggle for a server-open row leaves validation focus in view until a user reopens it", () => {
+    const document = createDocument();
+    const { row } = makeRow();
+    row.open = true;
+    row.getBoundingClientRect = () => ({ top: 900, bottom: 1100 });
+    document.querySelectorAll = selector => selector === ".setting-row" ? [row] : [];
+    const scrolls = [];
+    loadSettings(document, { innerHeight: 720, scrollBy: options => scrolls.push(options) });
+
+    row.emit("toggle");
+    assert.equal(scrolls.length, 0);
+    row.open = false;
+    row.emit("toggle");
+    row.open = true;
+    row.emit("toggle");
+    assert.equal(scrolls.length, 1);
+});
+
 test("Change swaps the idle surface for a focused editor without a permanent duplicate", () => {
     const api = loadSettings();
     const setting = makeRow({ baselineValue: "original", value: "original", inherited: true });
