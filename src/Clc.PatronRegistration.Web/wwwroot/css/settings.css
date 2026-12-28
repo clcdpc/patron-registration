@@ -601,6 +601,12 @@ body.settings-administration-page #regFormContainer {
     }
 }
 
+@media(max-width:32rem), (max-height:32rem) {
+    .settings-actions {
+        position: static
+    }
+}
+
 @media(max-width:32rem) {
     .setting-summary-content {
         gap: .25rem;
@@ -622,8 +628,7 @@ body.settings-administration-page #regFormContainer {
 
     .settings-actions {
         align-items: stretch;
-        flex-direction: column;
-        position: static
+        flex-direction: column
     }
 
     .settings-action-buttons {

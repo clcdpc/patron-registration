@@ -1,4 +1,4 @@
-import { expect, test, type Dialog, type Page, type Route } from '@playwright/test';
+import { expect, test, type Dialog, type Locator, type Page, type Route } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -55,6 +55,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/*', route => route.fulfill({ status: 204 }));
     await page.route('**/site.css?*', route => route.fulfill({ path: siteCssPath }));
     await page.route('**/settings.css?*', route => route.fulfill({ path: settingsCssPath }));
+    await page.route('**/settings-context.css?*', route => route.fulfill({ path: path.join(path.dirname(settingsCssPath), 'settings-context.css') }));
     await page.route('**/settings.js?*', route => route.fulfill({ path: settingsScriptPath }));
     await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: markup }));
     await page.goto(fixtureUrl);
@@ -924,61 +925,107 @@ for (const { save, rejected, query, retained, status } of [
     });
 }
 
-test('IP prefix removal focuses the next input, previous input or Add prefix', async ({ page }) => {
+async function expectVisibleFocus(control: Locator) {
+    await expect(control).toBeFocused();
+    await expect(control).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => control.evaluate(element => {
+        const { left, right, top, bottom } = element.getBoundingClientRect();
+        const x = (left + right) / 2;
+        const uncovered = [top + 2, (top + bottom) / 2, bottom - 2].every(y => element.contains(document.elementFromPoint(x, y)));
+        const bar = document.querySelector('.settings-actions')!;
+        return uncovered && (bar.hasAttribute('hidden') || bottom + 12 <= bar.getBoundingClientRect().top);
+    }), { message: `Focus must be clear of the pending bar and hit-testable on ${control}` }).toBe(true);
+}
+
+test('a pointer press just above the pending bar does not move the button before click', async ({ page }) => {
+    await applyLabel(page);
     const row = rowFor(page, 'show_dl_ips');
-    const inputs = row.locator('.ip-prefix-input');
-    const remove = row.locator('.ip-prefix-remove');
-    const add = row.locator('.ip-prefix-add');
-    const binding = row.locator('.setting-value-binding');
-    await changeButton(row).press('Enter');
-    await expect(inputs.first()).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(remove.first()).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(inputs).toBeFocused();
-    await expect(inputs).toHaveValue('192.168.');
-    await expect(binding).toBeDisabled();
-    await page.keyboard.press('Shift+Tab');
-    await expect(cancelButton(row)).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await expect(applyButton(row)).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(changeButton(row)).toBeFocused();
-    await expect(binding).toHaveValue('192.168.');
-
-    await page.keyboard.press('Enter');
-    await add.click();
-    await expect(inputs.last()).toBeFocused();
-    await inputs.last().fill('172.16.');
-    await page.keyboard.press('Tab');
-    await expect(remove.last()).toBeFocused();
-    await page.keyboard.press('Space');
-    await expect(inputs).toBeFocused();
-    await expect(inputs).toHaveValue('192.168.');
-    await page.keyboard.press('Tab');
-    await expect(remove).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(add).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await expect(cancelButton(row)).toBeFocused();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Escape');
-    await expect(add).toBeFocused();
-    await cancelButton(row).click();
-    await page.locator('[data-edit-cancel-discard]').click();
-    await expect(changeButton(row)).toBeFocused();
-    await expect(row.locator('[data-idle-text]')).toHaveText('192.168.');
-    await expect(binding).toHaveValue('192.168.');
-
-    await changeButton(row).click();
-    await remove.click();
-    await expect(add).toBeFocused();
-    await discardChanges(page, 1);
-    await expect(page.locator('#settings-status')).toBeFocused();
-    await expect(row.locator('[data-idle-text]')).toHaveText('10., 192.168.');
-    await expect(binding).toBeDisabled();
-    await expect(binding).toHaveValue('10.;192.168.');
+    const point = await changeButton(row).evaluate(button => {
+        const bar = document.querySelector('.settings-actions')!;
+        window.scrollBy(0, button.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 1);
+        const { left, right, bottom } = button.getBoundingClientRect();
+        return { x: (left + right) / 2, y: bottom - 2 };
+    });
+    await page.mouse.click(point.x, point.y);
+    await expectVisibleFocus(row.locator('.ip-prefix-input').first());
 });
+
+for (const [width, height] of [[1280, 900], [1280, 720], [640, 360]]) {
+    test(`IP prefix removal keeps focus visible with a shared draft and pending changes at ${width}x${height}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await applyLabel(page);
+        await expect(page.locator('.settings-actions small')).toBeVisible();
+        const row = rowFor(page, 'show_dl_ips');
+        const inputs = row.locator('.ip-prefix-input');
+        const remove = row.locator('.ip-prefix-remove');
+        const add = row.locator('.ip-prefix-add');
+        const binding = row.locator('.setting-value-binding');
+        // Start near the bottom of the usable viewport and Tab into the editor.
+        const summary = row.locator('summary').first();
+        await summary.focus();
+        await summary.evaluate(element => {
+            const bar = document.querySelector('.settings-actions')!;
+            const bottom = Math.min(innerHeight, bar.getBoundingClientRect().top);
+            window.scrollBy(0, element.getBoundingClientRect().bottom - bottom + 24);
+        });
+        await page.keyboard.press('Tab');
+        await expectVisibleFocus(changeButton(row));
+        await page.keyboard.press('Enter');
+        await expectVisibleFocus(inputs.first());
+        await page.keyboard.press('Tab');
+        await expectVisibleFocus(remove.first());
+        await page.keyboard.press('Enter');
+        await expectVisibleFocus(inputs);
+        await expect(inputs).toHaveValue('192.168.');
+        await expect(binding).toBeDisabled();
+        await page.keyboard.press('Shift+Tab');
+        await expectVisibleFocus(cancelButton(row));
+        await page.keyboard.press('Shift+Tab');
+        await expectVisibleFocus(applyButton(row));
+        await page.keyboard.press('Enter');
+        await expectVisibleFocus(changeButton(row));
+        await expect(binding).toHaveValue('192.168.');
+
+        await page.keyboard.press('Enter');
+        await expectVisibleFocus(inputs);
+        await page.keyboard.press('Tab');
+        await expectVisibleFocus(remove);
+        await page.keyboard.press('Tab');
+        await expectVisibleFocus(add);
+        await add.click();
+        await expectVisibleFocus(inputs.last());
+        await inputs.last().fill('172.16.');
+        await page.keyboard.press('Tab');
+        await expectVisibleFocus(remove.last());
+        await page.keyboard.press('Space');
+        await expectVisibleFocus(inputs);
+        await expect(inputs).toHaveValue('192.168.');
+        await page.keyboard.press('Tab');
+        await expectVisibleFocus(remove);
+        await page.keyboard.press('Enter');
+        await expectVisibleFocus(add);
+        await page.keyboard.press('Shift+Tab');
+        await expectVisibleFocus(cancelButton(row));
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Escape');
+        await expectVisibleFocus(add);
+        await cancelButton(row).click();
+        await page.locator('[data-edit-cancel-discard]').click();
+        await expectVisibleFocus(changeButton(row));
+        await expect(row.locator('[data-idle-text]')).toHaveText('192.168.');
+        await expect(binding).toHaveValue('192.168.');
+
+        await changeButton(row).click();
+        await remove.click();
+        await expectVisibleFocus(add);
+        await discardChanges(page, 2);
+        await expect(page.locator('.settings-actions')).toBeHidden();
+        await expectVisibleFocus(page.locator('#settings-status'));
+        await expect(row.locator('[data-idle-text]')).toHaveText('10., 192.168.');
+        await expect(binding).toBeDisabled();
+        await expect(binding).toHaveValue('10.;192.168.');
+    });
+}
 
 test('Enter stays in temporary editors, while explicit draft removal submits only the chosen key', async ({ page }) => {
     const posts = await capturePosts(page);

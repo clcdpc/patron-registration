@@ -7,8 +7,10 @@
     <title>Settings editor browser fixture</title>
     <link rel="stylesheet" href="/src/Clc.PatronRegistration.Web/wwwroot/css/site.css?fixture=1" />
     <link rel="stylesheet" href="/src/Clc.PatronRegistration.Web/wwwroot/css/settings.css?fixture=10" />
+    <link rel="stylesheet" href="/src/Clc.PatronRegistration.Web/wwwroot/css/settings-context.css?fixture=1" />
 </head>
 <body class="settings-administration-page">
+    <div id="regFormContainer">
     <nav class="settings-navigation" aria-label="Settings administration"><a href="/audit">Audit history</a></nav>
     <section class="settings-search">
         <form method="get" action="/context" class="settings-context" aria-label="Choose settings context">
@@ -21,6 +23,8 @@
         <p id="search-status" aria-live="polite"></p>
     </section>
 
+    <section class="draft-panel" data-has-draft="true">
+    <header class="draft-summary"><h2>Shared draft #7</h2><p class="draft-scope">Main Library — Branch · Registration</p></header>
     <form action="/settings/drafts/7/preview-links" method="post" data-preview-form data-guard-action>
         <input type="hidden" name="__RequestVerificationToken" value="fixture" />
         <input type="hidden" name="OrganizationId" value="12" />
@@ -41,6 +45,7 @@
         <button type="submit">Replace with safe link</button>
     </form>
     <button type="button" data-open-dialog="publish-draft-review">Publish draft</button>
+    </section>
     <dialog id="publish-draft-review">
         <form action="/settings/drafts/7/commit" method="post" data-guard-action>
             <input type="hidden" name="__RequestVerificationToken" value="fixture" />
@@ -60,7 +65,7 @@
             <input type="hidden" name="ExpectedDraftId" value="7" />
             <input type="hidden" name="ExpectedDraftRevision" value="3" />
         </form>
-        <p id="settings-status" role="alert" tabindex="-1" hidden></p>
+        <p id="settings-status" class="validation-summary" role="alert" tabindex="-1" hidden></p>
         <details class="setting-category" open>
             <summary>Representative settings <span>(29)</span></summary>
             <div class="settings-list">
@@ -181,7 +186,7 @@ Line two" disabled /></div></div>
                 <details class="setting-row" open data-search="ip prefixes" data-display-name="On-site IP address prefixes" data-setting-key="show_dl_ips" data-sensitive="false" data-draft-change="false" data-customized-here="true" data-value-type="shortstring" data-presentation-state="customized" data-live-state="customized" data-live-summary="10.;192.168." data-inherited-summary="10." data-inherited-value="10." data-inherited-source="Main Library" data-has-inherited="true" data-baseline-mode="customize" data-baseline-value="10.;192.168.">
                     <input class="change-index" type="hidden" form="settings-form" name="Changes.Index" value="setting-18" disabled /><input class="change-key" type="hidden" form="settings-form" name="Changes[setting-18].Key" value="show_dl_ips" disabled /><input class="operation" type="hidden" form="settings-form" name="Changes[setting-18].Operation" value="Upsert" disabled />
                     <summary><span class="setting-summary-content"><span class="setting-name">On-site IP address prefixes</span><span class="summary-value">10.; 192.168.</span><span class="setting-status"><span>Customized here</span></span></span></summary>
-                    <div class="setting-content"><p class="setting-description">IP prefix setting.</p><div class="setting-value-header"><strong>Value</strong><span class="setting-scope-status">Customized here</span><div class="setting-scope-actions"><button type="button" class="setting-change">Change</button><button type="button" class="setting-apply" hidden>Apply</button><button type="button" class="setting-cancel" hidden>Cancel</button><button type="button" class="setting-revert">Revert to inherited value…</button></div></div><div class="setting-value-surface" data-idle-surface><div class="setting-idle-value" data-idle-text>10.; 192.168.</div></div><div class="setting-value-surface" data-editor-surface hidden><div class="setting-editor" data-editor-kind="ip-prefixes"><div class="value-editor"><label>On-site IP address prefixes</label><div class="ip-prefix-editor" data-ip-prefix-editor><div class="ip-prefix-row"><input class="ip-prefix-input" type="text" value="10." aria-label="On-site IP prefix" readonly /><button type="button" class="ip-prefix-remove" disabled>Remove</button></div><div class="ip-prefix-row"><input class="ip-prefix-input" type="text" value="192.168." aria-label="On-site IP prefix" readonly /><button type="button" class="ip-prefix-remove" disabled>Remove</button></div><button type="button" class="ip-prefix-add" disabled>+ Add prefix</button></div></div><input class="setting-value-binding" type="hidden" form="settings-form" name="Changes[setting-18].Value" value="10.;192.168." disabled /></div></div>
+                    <div class="setting-content"><p class="setting-description">Semicolon-separated IP address prefixes treated as on-site requests; these control driver’s-license scanner availability, automatic kiosk resetting, and whether remote registration is forced into e-card mode.</p><div class="setting-value-header"><strong>Value</strong><span class="setting-scope-status">Customized here</span><div class="setting-scope-actions"><button type="button" class="setting-change">Change</button><button type="button" class="setting-apply" hidden>Apply</button><button type="button" class="setting-cancel" hidden>Cancel</button><button type="button" class="setting-revert">Revert to inherited value…</button></div></div><div class="setting-value-surface" data-idle-surface><div class="setting-idle-value" data-idle-text>10.; 192.168.</div></div><div class="setting-value-surface" data-editor-surface hidden><div class="setting-editor" data-editor-kind="ip-prefixes"><div class="value-editor"><label>On-site IP address prefixes</label><div class="ip-prefix-editor" data-ip-prefix-editor><div class="ip-prefix-row"><input class="ip-prefix-input" type="text" value="10." aria-label="On-site IP prefix" readonly /><button type="button" class="ip-prefix-remove" disabled>Remove</button></div><div class="ip-prefix-row"><input class="ip-prefix-input" type="text" value="192.168." aria-label="On-site IP prefix" readonly /><button type="button" class="ip-prefix-remove" disabled>Remove</button></div><button type="button" class="ip-prefix-add" disabled>+ Add prefix</button></div><small>Each prefix is saved using the existing semicolon-separated setting.</small></div><input class="setting-value-binding" type="hidden" form="settings-form" name="Changes[setting-18].Value" value="10.;192.168." disabled /></div></div>
                 </details>
 
                 <details class="setting-row" open data-search="age warning" data-display-name="Show age warning" data-setting-key="show_age_warning" data-sensitive="false" data-draft-change="false" data-customized-here="true" data-value-type="boolean" data-presentation-state="customized" data-live-state="customized" data-live-summary="No" data-inherited-summary="Yes" data-inherited-value="true" data-inherited-source="Main Library" data-has-inherited="true" data-baseline-mode="customize" data-baseline-value="false">
@@ -247,7 +252,20 @@ Line two" disabled /></div></div>
             <tr class="setting-row batch-setting-row" data-search="require email" data-display-name="Require email address" data-setting-key="require.EmailAddress" data-sensitive="false" data-batch="true" data-batch-required="true" data-draft-change="true" data-customized-here="false" data-value-type="boolean" data-presentation-state="draftchange" data-live-state="customized" data-live-summary="Required" data-inherited-summary="Optional" data-inherited-value="false" data-inherited-source="Main Library" data-has-inherited="true" data-baseline-mode="inherit" data-baseline-value=""><td class="batch-setting-name">Require email address<small>Controls whether email is required.</small></td><td class="batch-value"><div class="setting-value-header"><strong>Value</strong><span class="setting-scope-status">Shared draft — use inherited value</span><div class="setting-scope-actions"><button type="button" class="setting-change">Change</button><button type="button" class="setting-apply" hidden>Apply</button><button type="button" class="setting-cancel" hidden>Cancel</button><button type="button" class="setting-revert" hidden>Revert to inherited value…</button></div></div><input class="change-index" type="hidden" form="settings-form" name="Changes.Index" value="setting-29" disabled /><input class="change-key" type="hidden" form="settings-form" name="Changes[setting-29].Key" value="require.EmailAddress" disabled /><input class="operation" type="hidden" form="settings-form" name="Changes[setting-29].Operation" value="RemoveOverride" disabled /><input class="setting-value-binding" type="hidden" form="settings-form" name="Changes[setting-29].Value" value="false" disabled /><div class="setting-value-surface" data-idle-surface><div class="setting-idle-value" data-idle-text>Optional</div></div><div class="setting-value-surface" data-editor-surface hidden><fieldset class="setting-value-group batch-value-group"><legend class="visually-hidden">Value for Require email address</legend><label><input id="require-email-yes" class="setting-value batch-value-choice" type="radio" name="require-email-value" value="true" data-value="true" disabled /> Required</label><label><input id="require-email-no" class="setting-value batch-value-choice" type="radio" name="require-email-value" value="false" data-value="false" checked disabled /> Optional</label></fieldset></div><button type="submit" class="batch-remove-draft-change" form="settings-form" formaction="/settings/drafts/7/changes/remove" name="settingKey" value="require.EmailAddress" data-submit-kind="guarded" formnovalidate aria-label="Remove shared draft change for require.EmailAddress">Remove shared draft change</button></td></tr>
         </tbody></table></details>
 
-        <div class="settings-actions" hidden><strong class="pending-changes-status" role="status" aria-live="polite"></strong><div class="settings-action-buttons"><button type="button" data-review-pending data-label-template="Review {count} {noun}">Review changes</button><button type="submit" form="settings-form" formaction="/settings/drafts/changes" data-submit-kind="draft" data-label-template="Add {count} {noun} to shared draft">Save changes to shared draft</button><button type="submit" form="settings-form" data-label-template="Save {count} {noun} live instead" data-review-title="Save changes live" data-confirm-label="Save live">Save changes live</button><button type="button" data-discard-pending>Discard unsaved changes</button></div></div>
+        <div class="settings-actions" hidden>
+            <strong class="pending-changes-status" role="status" aria-live="polite"></strong>
+            <span class="settings-actions-context" aria-label="Editing">
+                <span class="settings-actions-context-label">Editing</span>
+                <strong>Main Library — Branch</strong><span aria-hidden="true"> · </span><strong>Registration</strong>
+            </span>
+            <div class="settings-action-buttons">
+                <button type="button" data-review-pending data-label-template="Review {count} {noun}">Review changes</button>
+                <button type="submit" form="settings-form" class="settings-primary-action" formaction="/settings/drafts/changes" data-submit-kind="draft" data-label-template="Add {count} {noun} to shared draft">Add changes to shared draft</button>
+                <button type="submit" form="settings-form" class="settings-secondary-action" data-label-template="Save {count} {noun} live instead" data-review-title="Save changes live" data-confirm-label="Save live">Save changes live instead</button>
+                <small>Saving live applies only changes marked <strong>Unsaved in this browser</strong>. It does not publish or modify the existing shared draft.</small>
+                <button type="button" data-discard-pending>Discard unsaved changes</button>
+            </div>
+        </div>
     </div>
 
     <dialog id="save-confirm" aria-labelledby="save-confirm-title"><h2 id="save-confirm-title">Review changes</h2><p data-save-review-context>Target: <strong>Branch</strong> · <strong>Default form</strong>.</p><p data-browser-review-context hidden>These changes exist only in this browser. Reviewing them does not save or publish anything.</p><div class="review-table-wrap"><table class="review-table browser-review-table"><caption class="visually-hidden">Pending setting changes</caption><thead><tr><th scope="col">Setting</th><th scope="col" class="review-baseline-column">Live now</th><th scope="col" class="review-pending-column">Proposed</th></tr></thead><tbody></tbody></table></div><div class="button-row"><button id="confirm-save" type="button">Save changes</button><button id="cancel-save" type="button">Cancel</button></div></dialog>
@@ -256,5 +274,6 @@ Line two" disabled /></div></div>
     <dialog id="unsaved-changes-dialog" aria-labelledby="unsaved-title"><h2 id="unsaved-title">Unsaved changes</h2><p data-unsaved-message></p><p data-unsaved-explanation></p><button type="button" data-guard-discard>Discard changes and continue</button><button type="button" data-dialog-cancel>Keep editing</button></dialog>
     <dialog id="live-preview-confirm"><button type="button" data-confirm-live-preview>Continue</button><button type="button" data-dialog-cancel>Cancel</button></dialog>
     <script src="/src/Clc.PatronRegistration.Web/wwwroot/js/settings.js?fixture=10"></script>
+    </div>
 </body>
 </html>

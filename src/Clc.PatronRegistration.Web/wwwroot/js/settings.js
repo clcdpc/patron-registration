@@ -519,6 +519,17 @@
         revertDialog._trigger = null;
     }
 
+    // Wait for native focus scrolling and pointer activation before measuring the sticky bar.
+    editor?.addEventListener("focusin", ({ target }) => requestAnimationFrame(() => {
+        const actions = editor.querySelector(".settings-actions");
+        if (document.activeElement !== target || actions.hidden || actions.contains(target) || target.matches(":active")) return;
+        const margin = 16;
+        const rect = target.getBoundingClientRect();
+        const bottom = Math.min(window.innerHeight, actions.getBoundingClientRect().top) - margin;
+        const delta = rect.top < margin || rect.height > bottom - margin ? rect.top - margin : Math.max(0, rect.bottom - bottom);
+        if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+    }));
+
     function updatePendingActions(settingsForm = editor) {
         if (!settingsForm) return;
         const actions = settingsForm.querySelector?.(".settings-actions");
