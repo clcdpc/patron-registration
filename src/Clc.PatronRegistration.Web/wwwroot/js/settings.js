@@ -1221,7 +1221,9 @@
         }
         applyFilters();
         const restoredRows = restoreOpenSettingRows(state.openSettingKeys);
+        const summary = document.querySelector("#settings-validation-summary");
         if (errorRows.length) errorRows[0].querySelector(".setting-change").focus();
+        else if (summary) summary.focus();
         else restoreLastOpenedSetting(state.lastOpenedSettingKey, restoredRows);
     }
 

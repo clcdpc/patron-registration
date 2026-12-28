@@ -569,8 +569,10 @@ public class SettingsControllerTests
     [DataTestMethod]
     [DataRow("label.NameFirst", "<img src=x onerror=alert(1)>")]
     [DataRow("welcome_email_from_address", "staff..test@example.test")]
+    [DataRow("alert.NameFirst", null)]
     public void DirectAndDraftSave_IdentifyRejectedSettingOnRedirectWithoutSaving(string key, string invalid)
     {
+        invalid ??= new string('x', 100_001);
         var repository = new Mock<ISettingsAdministrationRepository>();
         var controller = CreateController(repository, LibraryAuthorization());
         var direct = new SaveSettingsRequest
@@ -624,6 +626,8 @@ public class SettingsControllerTests
         {
             controller.ModelState.AddModelError("ExpectedVersion", $"Invalid submitted field {marker}");
             changes.Add(new() { Key = "postmark_api_key", Value = marker });
+            changes.Add(new() { Key = "ALERT.NAMEFIRST", Operation = marker, Value = marker });
+            changes.Add(new() { Key = $"alert.{marker}", Value = marker });
         }
 
         var result = draft
@@ -645,11 +649,16 @@ public class SettingsControllerTests
         {
             redirected.TempData[key] = value;
         }
-        Assert.AreEqual(2, RedirectedErrors(redirected).Count);
+        var expectedCount = includeGeneralErrors ? 3 : 2;
+        Assert.AreEqual(expectedCount, RedirectedErrors(redirected).Count);
         var model = (SettingsIndexViewModel)((ViewResult)redirected.Index(3)).Model!;
         var errors = model.Settings.Where(row => row.ValidationError is not null)
             .ToDictionary(row => row.Definition.Key, row => row.ValidationError);
-        Assert.AreEqual(2, errors.Count);
+        Assert.AreEqual(expectedCount, errors.Count);
+        if (includeGeneralErrors)
+        {
+            Assert.AreEqual("Invalid operation.", errors["alert.NameFirst"]);
+        }
         Assert.AreEqual("Enter a valid email address.", errors["welcome_email_from_address"]);
         Assert.AreEqual("Labels must be single-line plain text without markup or control characters.", errors["label.NameFirst"]);
     }

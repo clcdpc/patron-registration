@@ -10,11 +10,21 @@
         (SettingGroup.Label, "Field labels"),
         (SettingGroup.Require, "Required fields")
     };
+    var summaryErrors = new List<string>();
+    if (TempData["SettingsError"] is string error && !string.IsNullOrWhiteSpace(error))
+    {
+        summaryErrors.Add(error);
+    }
     if (ShowValidationMessageSettings)
     {
         groups.Insert(0, (SettingGroup.Alert, "Validation messages"));
     }
-    var settingsError = TempData["SettingsError"] as string;
+    else
+    {
+        summaryErrors.AddRange(Model.Settings
+            .Where(row => row.Definition.Group == SettingGroup.Alert && row.ValidationError is not null)
+            .Select(row => $"Validation message for {row.Definition.DisplayName} — {row.ValidationError}"));
+    }
     var settingsStatus = TempData["SettingsStatus"] as string;
     var formDisplayName = string.IsNullOrWhiteSpace(Model.FormDisplayName)
         ? Model.FormCodes.FirstOrDefault(form => form.FormCode.Equals(Model.FormCode, StringComparison.OrdinalIgnoreCase))?.DisplayName
@@ -44,9 +54,14 @@
 {
     <div class="settings-success" role="status" tabindex="-1" autofocus>@settingsStatus</div>
 }
-@if (!string.IsNullOrWhiteSpace(settingsError))
+@if (summaryErrors.Count > 0)
 {
-    <div class="validation-summary" role="alert">@settingsError</div>
+    <div id="settings-validation-summary" class="validation-summary" role="alert" tabindex="-1">
+        @foreach (var message in summaryErrors)
+        {
+            <div>@message</div>
+        }
+    </div>
 }
 
 <section class="settings-search settings-controls" aria-label="Settings controls">

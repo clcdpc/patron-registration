@@ -907,17 +907,25 @@ test('a cancelled draft POST and a validation-blocked live save keep navigation 
 const invalidEmail = { key: 'welcome_email_from_address', token: 'setting-15', value: 'staff..test@example.test', message: 'Enter a valid email address.' };
 const invalidLabel = { key: 'label.NameFirst', token: 'setting-28', value: '<invalid>', message: 'Labels must be single-line plain text without markup or control characters.' };
 
-for (const { save, rejected, query, retained, status } of [
+for (const { save, rejected, query, retained, status, hidden } of [
     { save: draftSave, rejected: [invalidLabel], query: 'first name', retained: 'first name', status: 'unsaved' },
     { save: liveSave, rejected: [invalidEmail], query: 'reset seconds', retained: '', status: 'all' },
     { save: draftSave, rejected: [invalidEmail, invalidLabel], query: 'welcome email', retained: '', status: 'unsaved' },
     { save: liveSave, rejected: [invalidEmail, invalidLabel], query: 'welcome email', retained: '', status: 'unsaved' },
-    { save: liveSave, rejected: [invalidLabel], query: 'reset seconds', retained: '', status: 'draft' }
+    { save: liveSave, rejected: [invalidLabel], query: 'reset seconds', retained: '', status: 'draft' },
+    { save: draftSave, rejected: [], query: 'reset seconds', retained: 'reset seconds', status: 'draft', hidden: true },
+    { save: liveSave, rejected: [], query: 'reset seconds', retained: 'reset seconds', status: 'draft', hidden: true },
+    { save: draftSave, rejected: [invalidEmail, invalidLabel], query: 'welcome email', retained: '', status: 'unsaved', hidden: true },
+    { save: liveSave, rejected: [invalidEmail, invalidLabel], query: 'welcome email', retained: '', status: 'unsaved', hidden: true }
 ]) {
     const destination = save === draftSave ? '/settings/drafts/changes' : '/settings/direct-save';
-    test(`validation redirect from ${destination} with ${status} filter reveals ${rejected.length} and focuses the first rejected setting`, async ({ page }) => {
+    test(`validation redirect from ${destination} with ${status} filter reveals ${rejected.length} rows${hidden ? ' and an alert summary' : ''}`, async ({ page }) => {
         const redirect = '/settings?organizationId=12&formCode=registration';
         let body = markup;
+        const message = 'Validation message for First name — Invalid operation.';
+        if (hidden) {
+            body = body.replace('</nav>', `</nav><div id="settings-validation-summary" class="validation-summary" role="alert" tabindex="-1"><div>${message}</div></div>`);
+        }
         for (const { key, token, message } of rejected) {
             const start = body.indexOf(`data-setting-key="${key}"`);
             const header = body.indexOf('<div class="setting-value-header">', start);
@@ -939,6 +947,15 @@ for (const { save, rejected, query, retained, status } of [
         await page.goto(origin + '/settings');
         const posts = await capturePosts(page);
         const fields = Object.entries(settingsFields);
+        if (hidden) {
+            const extra = { 'Changes.Index': 'hidden', 'Changes[hidden].Key': 'alert.NameFirst', 'Changes[hidden].Operation': 'invalid' };
+            fields.push(...Object.entries(extra));
+            await page.locator('#settings-form').evaluate((form, extra) => {
+                for (const [name, value] of Object.entries(extra)) {
+                    form.append(Object.assign(document.createElement('input'), { type: 'hidden', name, value }));
+                }
+            }, extra);
+        }
         for (const { key, token, value } of rejected) {
             const row = rowFor(page, key);
             await changeButton(row).click();
@@ -950,11 +967,31 @@ for (const { save, rejected, query, retained, status } of [
         const search = page.locator('#setting-search');
         await filter.selectOption(status);
         await search.fill(query);
-        await page.locator(save).click();
-        if (save === liveSave) await page.locator('#confirm-save').click();
+        if (rejected.length) {
+            await page.locator(save).click();
+            if (save === liveSave) await page.locator('#confirm-save').click();
+        } else {
+            // The hidden group has no editor or enabled save action.
+            await page.locator('#settings-form').evaluate((form: HTMLFormElement, url) => {
+                form.action = url;
+                form.submit();
+            }, destination);
+        }
         await expect(page).toHaveURL(origin + redirect);
         await expect(filter).toHaveValue(status === 'draft' ? 'draft' : 'all');
         await expect(search).toHaveValue(retained);
+        expect(posts).toEqual([{ path: destination, fields: fields.sort() }]);
+        await expect(dirtyRows(page)).toHaveCount(0);
+        if (hidden) {
+            const summary = page.locator('#settings-validation-summary[role=alert]');
+            await expect(summary).toHaveText(message);
+            await expect(rowFor(page, 'alert.NameFirst')).toHaveCount(0);
+            if (!rejected.length) {
+                await expect(summary).toBeFocused();
+                await expect(summary).toBeInViewport();
+                return;
+            }
+        }
         for (const { key, message } of rejected) {
             const row = rowFor(page, key);
             await expect(row.locator('[role=alert]')).toBeVisible();
@@ -963,10 +1000,8 @@ for (const { save, rejected, query, retained, status } of [
         const first = rowFor(page, rejected[0].key);
         await expect(first.locator('[role=alert]')).toBeInViewport();
         await expect(changeButton(first)).toBeFocused();
-        await expect(dirtyRows(page)).toHaveCount(0);
         await page.keyboard.press('Enter');
         await expect(first.locator('input.setting-value')).toBeFocused();
-        expect(posts).toEqual([{ path: destination, fields: fields.sort() }]);
     });
 }
 

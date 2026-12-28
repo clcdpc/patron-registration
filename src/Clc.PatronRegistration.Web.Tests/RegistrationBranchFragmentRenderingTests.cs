@@ -203,8 +203,10 @@ public sealed class RegistrationBranchFragmentRenderingTests
         StringAssert.Contains(markup, @"data-html-capable=""true""");
     }
 
-    [TestMethod]
-    public async Task SettingsIndex_RevealsEachRejectedRowAndDescribesItsChangeButton()
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SettingsIndex_RevealsEachRejectedRowAndDescribesItsChangeButton(bool includeHiddenError)
     {
         using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
         var catalog = new SettingCatalog();
@@ -218,7 +220,13 @@ public sealed class RegistrationBranchFragmentRenderingTests
         var model = new SettingsIndexViewModel
         {
             OrganizationId = 3,
-            Settings = [Row("label", "label.NameFirst", "Invalid label."), Row("email", "welcome_email_from_address", "Invalid address."), Row("valid", "label.NameLast", null)]
+            Settings =
+            [
+                Row("label", "label.NameFirst", "Invalid label."),
+                Row("email", "welcome_email_from_address", "Invalid address."),
+                Row("valid", "label.NameLast", null),
+                Row("hidden", "alert.NameFirst", includeHiddenError ? "Invalid operation." : null)
+            ]
         };
         var markup = await fixture.RenderSettingsAsync("Index", model);
 
@@ -232,6 +240,27 @@ public sealed class RegistrationBranchFragmentRenderingTests
             StringAssert.Matches(markup, new Regex($@"<button [^>]*class=""setting-change[^""]*""[^>]*aria-describedby=""{token}-validation-error"""));
         }
         Assert.IsFalse(markup.Contains("valid-validation-error", StringComparison.Ordinal));
+        Assert.IsFalse(markup.Contains("alert.NameFirst", StringComparison.Ordinal));
+        Assert.AreEqual(includeHiddenError, markup.Contains("Validation message for First name", StringComparison.Ordinal));
+        Assert.AreEqual(includeHiddenError, markup.Contains("Invalid operation.", StringComparison.Ordinal));
+        Assert.AreEqual(2, Regex.Matches(markup, "class=\"setting-validation-error\"").Count);
+    }
+
+    [TestMethod]
+    public async Task SettingsIndex_SummarizesHiddenErrorWithoutRenderingTheSettingOrItsValue()
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var definition = new SettingCatalog().All.Single(setting => setting.Key == "alert.NameFirst");
+        var resolution = new ResolvedSetting(definition.Key, "Private text", 3, "Branch", "", true, "Private text", false);
+        var row = new SettingRowViewModel("hidden", definition, resolution, null, null, null, ValidationError: "Value is too long.");
+        var markup = await fixture.RenderSettingsAsync("Index", new SettingsIndexViewModel { OrganizationId = 3, Settings = [row] });
+
+        StringAssert.Contains(markup, @"id=""settings-validation-summary"" class=""validation-summary"" role=""alert"" tabindex=""-1""");
+        StringAssert.Contains(markup, "Validation message for First name");
+        StringAssert.Contains(markup, "Value is too long.");
+        Assert.IsFalse(markup.Contains("alert.NameFirst", StringComparison.Ordinal));
+        Assert.IsFalse(markup.Contains("Private text", StringComparison.Ordinal));
+        Assert.IsFalse(markup.Contains("setting-validation-error", StringComparison.Ordinal));
     }
 
     [DataTestMethod]
