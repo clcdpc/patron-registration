@@ -4,15 +4,24 @@
 
 Read the request, linked issues, approved decisions and relevant code and tests.
 Identify what must change, what must keep working and which outcomes to prevent.
-Preserve unrelated work. Choose the simplest implementation that meets the
-current requirement. Avoid speculative frameworks, compatibility layers and
-historical state models.
+Preserve unrelated work.
+
+### Design and proportionality
+
+Choose the simplest complete solution. Distinguish required outcomes and
+explicit constraints from examples, defaults and suggested approaches. Use
+engineering judgment for open choices. Justify new restrictions, dependencies
+or abstractions with a concrete need or credible failure. Prefer existing
+platform capabilities. Avoid speculative compatibility layers and historical
+state models.
 
 Give each piece of mutable state one owner. Derive displayed values, controls
 and feedback from it. Trace shared callers and correct the cause across affected
-paths. After each fix, check for duplicated state, new exceptions and obsolete
-code, tests or documentation. If the solution keeps growing, reconsider the
-design against the original requirement before adding more machinery.
+paths. When successive fixes expose related failures, trace where state diverges
+before adding another exception. For example, follow a setting from its loaded
+value through editing, submission and recovery. Simplify the affected path when
+that removes a shared cause. Preserve meaningful distinctions and defer unrelated
+redesign.
 
 ## Branches, batches and delivery
 
@@ -90,13 +99,25 @@ and live values. Check what review and save actually submit. Exercise cancel,
 discard, navigation and failed saves. Verify that stale responses cannot undo
 a newer branch selection or edit.
 
+For accessibility findings, identify the affected task, the barrier and the
+applicable requirement or established interaction. Separate demonstrated
+barriers from preferences about layout, wording or interaction design.
+
 ## Regression evidence
 
 Reproduce defects before editing where practical. Test the corrected behavior,
 a working control and relevant failure or recovery paths. Prefer representative
-transitions and observable outcomes. Investigate failures before changing
-assertions. For documentation changes, check links and claims against the
-target tree.
+transitions and observable outcomes. Combine cases where controls or states
+interact or a known regression warrants it. Avoid exhaustive combinations
+of unrelated settings.
+
+Prefer rendered output, browser interaction and captured requests over checks
+for private function names, exact expressions, incidental markup or CSS formatting.
+Use source checks when they protect a specific contract. A static browser fixture
+alone cannot establish what Razor renders or MVC binds. Verify the relevant
+boundary when it affects the outcome. Investigate failures before changing
+assertions. Replace redundant checks only with equivalent or stronger coverage.
+For documentation changes, check links and claims against the target tree.
 
 - Build with `dotnet build src/Clc.PatronRegistration.sln`. Run [`./test.sh`](test.sh)
   from the root for JavaScript and deterministic .NET tests. For full SQL
@@ -127,7 +148,7 @@ isolate probes and leave published feedback and PR state untouched.
    On follow-ups, check fixes together and recheck previously passing behavior.
    Reproduce material findings and compare with the base.
 3. Reuse evidence while its inputs and assumptions hold. Run missing or
-   invalidated checks and investigate new concerns. Preserve required gates.
+   invalidated checks and investigate credible concerns. Preserve required gates.
    Distinguish fresh results, prior evidence, skips and unverified claims.
    Recheck both remote tips and reconcile changes before the verdict.
 4. Report one verdict covering the candidate, requirements, evidence,
@@ -145,12 +166,16 @@ isolate probes and leave published feedback and PR state untouched.
 
 Use NOT REQUIRED only for inapplicable checks. Live release validation is
 outside ordinary PR review. Withhold readiness for unmet requirements,
-introduced or worsened regressions, or missing required evidence. Separate
-baseline defects and optional improvements. Escalate material privacy,
-authorization or data integrity risks for an explicit decision.
+material introduced or worsened regressions, or missing required evidence.
+Separate unrelated baseline defects, optional hardening, design preferences
+and proposed scope changes from blockers. Escalate material privacy,
+authorization or data integrity risks for an explicit decision. Conclude the
+review when the agreed criteria are met and material issues are resolved.
 
-For each substantive finding give the location, expected and actual behavior,
-reproduction, baseline comparison, impact, cause and smallest credible fix.
+Tie each substantive finding to a requirement, supported behavior or material
+risk. Give the location, expected and actual behavior, reproduction, baseline
+comparison, practical impact, cause and smallest credible fix. Check whether
+the change or proposed fix adds needless complexity or excludes valid uses.
 Consolidate required corrections into one fenced `text` task with regression
 checks for the existing PR branch. Leave the PR open and unmerged unless
 explicitly authorized to merge.
