@@ -1243,14 +1243,28 @@ async function expectVisibleFocus(control: Locator) {
 
 test('a pointer press just above the pending bar does not move the button before click', async ({ page }) => {
     await applyLabel(page);
+    await expectVisibleFocus(changeButton(rowFor(page, 'label.NameFirst')));
     const row = rowFor(page, 'show_dl_ips');
-    const point = await changeButton(row).evaluate(button => {
+    const change = changeButton(row);
+    const point = await change.evaluate(async button => {
+        // Let the preceding focus scroll finish before positioning the pointer target.
+        await new Promise(requestAnimationFrame);
         const bar = document.querySelector('.settings-actions')!;
         window.scrollBy(0, button.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 1);
         const { left, right, bottom } = button.getBoundingClientRect();
         return { x: (left + right) / 2, y: bottom - 2 };
     });
-    await page.mouse.click(point.x, point.y);
+    const onTarget = () => change.evaluate(async (button, { x, y }) => {
+        await new Promise(requestAnimationFrame);
+        const rect = button.getBoundingClientRect();
+        const gap = document.querySelector('.settings-actions')!.getBoundingClientRect().top - rect.bottom;
+        return gap >= 0 && gap <= 2 && Math.abs(rect.bottom - 2 - y) < 1 && button.contains(document.elementFromPoint(x, y));
+    }, point);
+    await page.mouse.move(point.x, point.y);
+    expect(await onTarget(), 'Stable Change button just above the bar').toBe(true);
+    await page.mouse.down();
+    expect(await onTarget(), 'Pressed Change button stays under the pointer').toBe(true);
+    await page.mouse.up();
     await expectVisibleFocus(row.locator('.ip-prefix-input').first());
 });
 
