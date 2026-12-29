@@ -1,0 +1,48 @@
+name: Verify deployment integration
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    uses: clcdpc/clc-deployment/.github/workflows/application-verify.yml@72583bddc8dc5d604efe8d8dfab139d2028a3040
+    with:
+      full: ${{ github.event_name == 'workflow_dispatch' }}
+
+  qualified-publish:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out the reviewed toolkit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: clcdpc/clc-deployment
+          ref: 72583bddc8dc5d604efe8d8dfab139d2028a3040
+          path: machinery
+          persist-credentials: false
+      - name: Provision the pinned SDK and verification tools
+        shell: pwsh
+        run: |
+          . ./machinery/tools/HostedScratch.ps1
+          $work = New-ClcHostedScratchDirectory
+          $tools = Join-Path $work 'tools'
+          $sdk = & ./machinery/tools/Initialize-VerificationTools.ps1 -DestinationRoot $tools -Sdk -Actionlint
+          "CLC_WORK=$work" >> $env:GITHUB_ENV
+          "CLC_DOTNET=$($sdk.dotnetPath)" >> $env:GITHUB_ENV
+          (Join-Path $tools 'powershell') >> $env:GITHUB_PATH
+      - name: Verify the application without a release or live services
+        shell: pwsh
+        run: |
+          $tags = @('v1.2.3-dev.1')
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $tags += @('v1.2.3', 'v1.2.3-beta.1', 'v1.2.3-rc.1') }
+          foreach ($tag in $tags) {
+            & ./.github/scripts/Build-QualifiedApplication.ps1 -Reference $tag -SourceCommit $env:GITHUB_SHA `
+              -Repository $env:GITHUB_REPOSITORY -ToolkitRoot (Join-Path $PWD 'machinery') -ToolsRoot (Join-Path $env:CLC_WORK 'tools') `
+              -DotnetPath $env:CLC_DOTNET -OutputDirectory (Join-Path $env:CLC_WORK $tag)
+          }

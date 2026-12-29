@@ -1,0 +1,40 @@
+name: Initialize Deployment Host
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Dedicated deployment target
+        required: true
+        type: choice
+        options: [DEV, Production]
+      operation:
+        description: Host operation
+        required: true
+        type: choice
+        default: Preview
+        options: [Preview, Initialize, Validate]
+      adopt-existing:
+        description: Adopt an existing dedicated host during Preview or Initialize
+        type: boolean
+        default: false
+      site-name:
+        description: Optional IIS site name override
+        type: string
+      pool-name:
+        description: Optional IIS pool name override
+        type: string
+      https-bindings:
+        description: Optional HTTPS binding JSON array override for fresh commissioning
+        type: string
+permissions:
+  contents: read
+jobs:
+  commission:
+    uses: clcdpc/clc-deployment/.github/workflows/application-initialize.yml@72583bddc8dc5d604efe8d8dfab139d2028a3040
+    with:
+      target: ${{ inputs.target }}
+      operation: ${{ inputs.operation }}
+      adopt-existing: ${{ inputs.adopt-existing }}
+      site-name: ${{ inputs.site-name }}
+      pool-name: ${{ inputs.pool-name }}
+      https-bindings: ${{ inputs.https-bindings }}
