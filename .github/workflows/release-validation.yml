@@ -82,7 +82,8 @@ jobs:
           set -euo pipefail
           node --version
           dotnet restore src/Clc.PatronRegistration.Web.Tests/Clc.PatronRegistration.Tests.csproj --locked-mode
-          echo "PATRON_REGISTRATION_LIVE_MANIFEST=$(mktemp -d "$RUNNER_TEMP/live.XXXXXXXX")/result.json" >> "$GITHUB_ENV"
+          result_dir="$(mktemp -d "$RUNNER_TEMP/live.XXXXXXXX")"
+          echo "PATRON_REGISTRATION_LIVE_MANIFEST=$result_dir/result.json" >> "$GITHUB_ENV"
 
       - name: Revalidate release tag and master ancestry before live mutation
         shell: bash
