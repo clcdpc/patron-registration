@@ -1,15 +1,32 @@
 (() => {
     const search = document.querySelector("#setting-search");
     const searchStatus = document.querySelector("#search-status");
+    const editor = document.querySelector("#settings-editor");
     const form = document.querySelector("#settings-form");
-    const dialog = document.querySelector("#save-confirm");
-    const editStatus = document.querySelector("#edit-session-status");
-    const candidateEditBlockedMessage = "Keep or cancel the active setting edit before saving.";
-    const imageUploadBlockedMessage = "Wait for the image upload to finish or undo the image change before continuing.";
+    const htmlPreviewPolicy = (() => {
+        const data = editor?.dataset;
+        const values = (value) => String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
+        if (!data?.htmlPreviewTags || !data.htmlPreviewAttributes || !data.htmlPreviewSchemes) return null;
+        const tags = values(data.htmlPreviewTags);
+        const attributes = values(data.htmlPreviewAttributes);
+        const schemes = values(data.htmlPreviewSchemes);
+        return tags.length && attributes.length && schemes.length
+            ? { allowedTags: new Set(tags), allowedAttributes: new Set(attributes), allowedSchemes: new Set(schemes) }
+            : null;
+    })();
+    const reviewDialog = document.querySelector("#save-confirm");
+    const revertDialog = document.querySelector("#revert-confirm");
+    const statusRegion = document.querySelector("#settings-status");
+    const imageUploadBlockedMessage = "Wait for the image upload to finish or choose another state before continuing.";
     const settingsUiStateStorageKey = "patron-registration.settings-admin.ui-state";
     const restoredSettingRows = new Set();
-    let approved = false;
-    let submitter = null;
+    let saveEvent = null;
+    let pendingNavigation = null;
+    let confirmedSubmission = null;
+    const unsavedDialog = document.querySelector("#unsaved-changes-dialog");
+    const editCancelDialog = document.querySelector("#edit-cancel-dialog");
+    const livePreviewDialog = document.querySelector("#live-preview-confirm");
+    let statusFilter = null;
 
     function settingsUiStateStorage() {
         try {
@@ -29,12 +46,11 @@
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
             const state = {};
             if (typeof parsed.search === "string") state.search = parsed.search;
-            if (typeof parsed.customizedOnly === "boolean") state.customizedOnly = parsed.customizedOnly;
-            if (typeof parsed.draftOnly === "boolean") state.draftOnly = parsed.draftOnly;
-            if (typeof parsed.lastOpenedSettingKey === "string") state.lastOpenedSettingKey = parsed.lastOpenedSettingKey;
+            if (typeof parsed.status === "string") state.status = parsed.status;
             if (Array.isArray(parsed.openSettingKeys)) {
                 state.openSettingKeys = [...new Set(parsed.openSettingKeys.filter((key) => typeof key === "string"))];
             }
+            if (typeof parsed.lastOpenedSettingKey === "string") state.lastOpenedSettingKey = parsed.lastOpenedSettingKey;
             return state;
         } catch {
             return {};
@@ -49,12 +65,10 @@
             if (Array.isArray(state.openSettingKeys)) {
                 state.openSettingKeys = [...new Set(state.openSettingKeys.filter((key) => typeof key === "string"))];
             }
-            if ("lastOpenedSettingKey" in state && typeof state.lastOpenedSettingKey !== "string") {
-                delete state.lastOpenedSettingKey;
-            }
+            if ("lastOpenedSettingKey" in state && typeof state.lastOpenedSettingKey !== "string") delete state.lastOpenedSettingKey;
             storage.setItem(settingsUiStateStorageKey, JSON.stringify(state));
         } catch {
-            // Session storage is optional; settings administration remains usable without it.
+            // Session storage is optional; the editor remains usable without it.
         }
     }
 
@@ -74,298 +88,765 @@
     }
 
     function handleSettingRowToggle(row) {
+        // Batch rows are table rows, not disclosures.
+        if (typeof row.open !== "boolean") return;
         persistOpenSettingState();
         if (restoredSettingRows.has(row)) {
             restoredSettingRows.delete(row);
             if (row.open) return;
         }
-        if (row.open) {
-            const settingKey = row.dataset?.settingKey;
-            if (typeof settingKey === "string") writeUiState({ lastOpenedSettingKey: settingKey });
+        if (row.open && typeof row.dataset?.settingKey === "string") {
+            writeUiState({ lastOpenedSettingKey: row.dataset.settingKey });
             scrollOpenedSettingIntoView(row);
         }
     }
 
-    let navigationGuard = null;
-    function setNavigationGuard(guard) { navigationGuard = guard; }
     function initializeSettingsContext(contextForm) {
         if (!contextForm) return;
         const organizationScope = contextForm.querySelector("#organization-scope");
         const formCodeScope = contextForm.querySelector("#form-code-scope");
-        if (organizationScope) organizationScope.dataset.committedValue = organizationScope.value;
-        if (formCodeScope) formCodeScope.dataset.committedValue = formCodeScope.value;
+        const selectors = [organizationScope, formCodeScope];
 
-        organizationScope?.addEventListener("change", () => {
-            const action = () => { if (formCodeScope) formCodeScope.disabled = true; contextForm.requestSubmit(); };
-            navigationGuard ? navigationGuard(action, organizationScope) : action();
-        });
-        formCodeScope?.addEventListener("change", () => {
-            const action = () => contextForm.requestSubmit();
-            navigationGuard ? navigationGuard(action, formCodeScope) : action();
-        });
+        // History can restore a different selection from the one rendered by Razor.
+        function restoreContext() {
+            for (const selector of selectors) {
+                const loaded = selector.querySelector("option[selected]");
+                if (loaded) loaded.selected = true;
+            }
+            formCodeScope.disabled = false;
+        }
+
+        function changeContext({ currentTarget }) {
+            const requested = currentTarget.value;
+            restoreContext();
+            navigationGuard(() => {
+                // Only the navigation GET targets the requested context. The current
+                // page can stay open even after a successful requestSubmit().
+                try {
+                    currentTarget.value = requested;
+                    formCodeScope.disabled = currentTarget === organizationScope;
+                    contextForm.requestSubmit();
+                } finally {
+                    restoreContext();
+                }
+            }, currentTarget);
+        }
+
+        restoreContext();
+        window.addEventListener("pageshow", restoreContext);
+        selectors.forEach(selector => selector.addEventListener("change", changeContext));
     }
 
     initializeSettingsContext(document.querySelector(".settings-context"));
 
-    function updatePendingActions(settingsForm) {
+    function controls(row, selector) {
+        try { return row?.querySelector?.(selector) || null; } catch { return null; }
+    }
+
+    function controlsAll(row, selector) {
+        try { return [...(row?.querySelectorAll?.(selector) || [])]; } catch { return []; }
+    }
+
+    function sourceValue(row, value) {
+        if (!value && row.dataset.valueType === "boolean") return "false";
+        return String(value ?? "").replace(/\r\n?/g, "\n");
+    }
+
+    function normalizeValue(row, value) {
+        const text = sourceValue(row, value);
+        if (row?.dataset?.valueType === "boolean") return text.trim().toLowerCase() === "true" ? "true" : "false";
+        if (row?.dataset?.valueType === "ip-prefixes" || controls(row, "[data-ip-prefix-editor]")) {
+            return text.split(";").map((part) => part.trim()).filter(Boolean).join(";");
+        }
+        return text;
+    }
+
+    function ipPrefixValue(row) {
+        return controlsAll(row, ".ip-prefix-input")
+            .map((input) => String(input.value ?? "").trim())
+            .filter(Boolean)
+            .join(";");
+    }
+
+    function baselineState(row) {
+        return row.dataset.baselineMode === "inherit"
+            ? { operation: "RemoveOverride", value: "" }
+            : { operation: "Upsert", value: sourceValue(row, row.dataset.baselineValue) };
+    }
+
+    function booleanValueControls(row) {
+        return controlsAll(row, ".boolean-value, .batch-value-choice");
+    }
+
+    function valueControls(row) {
+        const booleanControls = booleanValueControls(row);
+        if (booleanControls.length) return booleanControls;
+        return controlsAll(row, ".setting-value:not(.setting-value-binding):not(.ip-prefix-input)");
+    }
+
+    // Number inputs reject some invariant catalog spellings on assignment, even
+    // when the browser accepts them from the keyboard. Keep the original for POST.
+    function controlSpelling(row, value) {
+        switch (row.dataset.valueType) {
+            case "enumeration": return value.toLowerCase();
+            case "integer":
+            case "nullableinteger": return value.trim().replace(/^\+/, "");
+            case "decimal": {
+                // NumberStyles.Number also permits grouping and a trailing sign.
+                let text = value.trim().replace(/,/g, "");
+                if (/[+-]$/.test(text)) text = text.slice(-1) + text.slice(0, -1).trimEnd();
+                return text.replace(/^\+/, "").replace(/\.$/, "");
+            }
+            default: return value;
+        }
+    }
+
+    function editorValue(row, appliedValue) {
+        if (controls(row, "[data-ip-prefix-editor]")) return ipPrefixValue(row);
+        const booleans = booleanValueControls(row);
+        if (booleans.length) return booleans.find((control) => control.checked)?.dataset?.value || booleans.find((control) => control.checked)?.value || "false";
+        const control = valueControls(row)[0];
+        const value = control?.value ?? "";
+        if (value && (control.type === "number" || row.dataset.valueType === "enumeration")) {
+            const spelling = controlSpelling(row, value);
+            const baseline = baselineState(row);
+            if (baseline.operation === "Upsert" && spelling === controlSpelling(row, baseline.value)) return baseline.value;
+            if (spelling === controlSpelling(row, appliedValue)) return appliedValue;
+        }
+        return value;
+    }
+
+    function setEditorValue(row, value) {
+        const normalized = normalizeValue(row, value);
+        if (controls(row, "[data-ip-prefix-editor]")) {
+            const editor = controls(row, "[data-ip-prefix-editor]");
+            const add = controls(row, ".ip-prefix-add");
+            const values = normalized ? normalized.split(";") : [""];
+            controlsAll(row, ".ip-prefix-row").forEach((prefixRow) => prefixRow.remove?.());
+            values.forEach((prefix) => {
+                if (typeof row._createPrefixRow === "function" && editor && add) editor.insertBefore(row._createPrefixRow(prefix), add);
+            });
+            return;
+        }
+        const booleans = booleanValueControls(row);
+        if (booleans.length) {
+            booleans.forEach((control) => { control.checked = normalizeValue(row, control.dataset?.value || control.value) === normalized; });
+            return;
+        }
+        const control = valueControls(row)[0];
+        if (!control) return;
+        const spelling = controlSpelling(row, normalized);
+        if (row.dataset.valueType === "enumeration") {
+            control.value = [...control.options].find(option => option.value.toLowerCase() === spelling)?.value ?? normalized;
+        } else control.value = spelling;
+    }
+
+    function sameState(row, applied, baseline) {
+        if (applied.operation !== baseline.operation) return false;
+        return applied.operation === "RemoveOverride" || normalizeValue(row, applied.value) === normalizeValue(row, baseline.value);
+    }
+
+    function setBindingEnabled(row, enabled, state) {
+        [".change-index", ".change-key", ".operation", ".setting-value-binding"].forEach((selector) => {
+            controlsAll(row, selector).forEach((control) => { control.disabled = !enabled; });
+        });
+        const operation = controls(row, ".operation");
+        const binding = controls(row, ".setting-value-binding");
+        if (operation) operation.value = state.operation;
+        if (binding && row.dataset.sensitive !== "true") binding.value = state.value;
+    }
+
+    function compactSourcePreview(value) {
+        const normalized = String(value ?? "").replace(/\s+/g, " ").trim();
+        if (!normalized) return "Blank";
+        return normalized.length <= 160 ? normalized : `${normalized.slice(0, 160).trimEnd()}…`;
+    }
+
+    function isSafePreviewUri(value) {
+        const normalized = String(value ?? "").trim().replace(/[\u0000-\u0020]+/g, "");
+        const scheme = normalized.match(/^([a-z][a-z\d+.-]*):/i)?.[1]?.toLowerCase();
+        return !scheme || htmlPreviewPolicy?.allowedSchemes.has(scheme) === true;
+    }
+
+    function escapeHtmlPreview(value) {
+        return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+    }
+
+    function sanitizeHtmlPreview(value) {
+        const source = String(value ?? "");
+        if (!source) return "";
+        if (htmlPreviewPolicy && typeof DOMParser === "function") {
+            try {
+                const parsed = new DOMParser().parseFromString(`<body>${source}</body>`, "text/html");
+                const body = parsed?.body;
+                if (!body) return escapeHtmlPreview(source);
+                [...body.querySelectorAll("*")].forEach((element) => {
+                    const name = element.tagName.toLowerCase();
+                    if (!htmlPreviewPolicy.allowedTags.has(name)) {
+                        element.remove();
+                        return;
+                    }
+                    [...element.attributes].forEach((attribute) => {
+                        const attributeName = attribute.name.toLowerCase();
+                        if (!htmlPreviewPolicy.allowedAttributes.has(attributeName) ||
+                            ((attributeName === "href" || attributeName === "src") && !isSafePreviewUri(attribute.value))) {
+                            element.removeAttribute(attribute.name);
+                        }
+                    });
+                });
+                return body.innerHTML;
+            } catch {
+                return escapeHtmlPreview(source);
+            }
+        }
+        return escapeHtmlPreview(source);
+    }
+
+    function updateHtmlPreview(frame, value) {
+        const source = sanitizeHtmlPreview(value);
+        if (frame.srcdoc === source) return;
+
+        // Navigating an attached iframe adds steps to the page's Back history.
+        const parent = frame.parentElement;
+        const next = frame.nextSibling;
+        frame.remove();
+        frame.srcdoc = source;
+        parent.insertBefore(frame, next);
+    }
+
+    function safeBrowserSummary(row, value, operation) {
+        if (operation === "RemoveOverride") return row?.dataset?.hasInherited === "true" ? "Use inherited value" : "Remove customization";
+        if (row?.dataset?.sensitive === "true") return "Replacement entered";
+        value = normalizeValue(row, value);
+        const valueType = row?.dataset?.valueType;
+        if (row?.dataset?.batchRequired === "true") return String(value).toLowerCase() === "true" ? "Required" : "Optional";
+        if (valueType === "boolean") return String(value).toLowerCase() === "true" ? "Yes" : "No";
+        if (valueType === "enumeration" && String(value).toLowerCase() === "barcode") return "Barcode";
+        if (valueType === "enumeration" && String(value).toLowerCase() === "magstripe") return "Magnetic stripe";
+        if (row?.dataset?.htmlCapable === "true" || valueType === "longstring" || valueType === "html" || valueType === "emailtemplate") return compactSourcePreview(value);
+        return String(value ?? "").trim() || "Blank";
+    }
+
+    function updateEditorAvailability(row, enabled) {
+        valueControls(row).forEach((control) => {
+            const tagName = String(control.tagName || "").toUpperCase();
+            const type = String(control.type || "").toLowerCase();
+            const canReadOnly = tagName === "TEXTAREA" || (tagName === "INPUT" && ["text", "email", "url", "number", "password"].includes(type));
+            if (canReadOnly) {
+                control.readOnly = !enabled;
+                control.disabled = false;
+            } else control.disabled = !enabled;
+        });
+        controlsAll(row, ".ip-prefix-input").forEach((control) => {
+            control.readOnly = !enabled;
+            control.disabled = false;
+        });
+        controlsAll(row, ".ip-prefix-add, .ip-prefix-remove").forEach((control) => { control.disabled = !enabled; });
+        const reveal = controls(row, ".reveal-secret");
+        if (reveal) reveal.disabled = !enabled;
+    }
+
+    function displayValue(row, value, hasValue = true) {
+        if (row?.dataset?.sensitive === "true") return hasValue ? "Configured" : "Not configured";
+        if (!hasValue) return "Not configured";
+        const text = value === null || value === undefined ? "" : String(value);
+        if (!text) return "Blank";
+        if (row?.dataset?.batchRequired === "true") return text.trim().toLowerCase() === "true" ? "Required" : "Optional";
+        if (row?.dataset?.valueType === "boolean") return text.trim().toLowerCase() === "true" ? "Yes" : "No";
+        if (row?.dataset?.valueType === "enumeration") {
+            if (text.toLowerCase() === "barcode") return "Barcode";
+            if (text.toLowerCase() === "magstripe") return "Magnetic stripe";
+        }
+        if (row?.dataset?.valueType === "ip-prefixes" || row?.dataset?.settingKey === "show_dl_ips") return text.split(";").map((part) => part.trim()).filter(Boolean).join(", ");
+        if (row?.dataset?.valueType === "date" || row?.dataset?.valueType === "nullabledate") {
+            const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
+            if (date && !Number.isNaN(date.valueOf())) return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(date);
+        }
+        if (row?.dataset?.settingKey === "reset_seconds") return `${text} seconds`;
+        return text;
+    }
+
+    function updateIdleSurface(row, state) {
+        const idle = controls(row, "[data-idle-surface]");
+        const hasInherited = row?.dataset?.hasInherited === "true";
+        const inheritedValue = row?.dataset?.inheritedValue || "";
+        const useInherited = state.operation === "RemoveOverride";
+        const value = useInherited ? inheritedValue : state.value || "";
+        const hasValue = useInherited ? hasInherited : true;
+        const html = controls(idle, "[data-idle-html]");
+        const text = controls(idle, "[data-idle-text]");
+        if (html) {
+            const htmlValue = useInherited ? row?.dataset?.inheritedHtml || inheritedValue : value;
+            html.hidden = !hasValue || !htmlValue;
+            updateHtmlPreview(html, htmlValue);
+        }
+        if (text) {
+            text.hidden = Boolean(html && !html.hidden);
+            if (row?.dataset?.valueType === "longstring" || row?.dataset?.valueType === "html" || row?.dataset?.valueType === "emailtemplate") {
+                text.textContent = hasValue && value ? value : displayValue(row, value, hasValue);
+            } else {
+                text.textContent = displayValue(row, value, hasValue);
+            }
+        }
+    }
+
+    function resetSensitiveEditor(row) {
+        if (row?.dataset?.sensitive !== "true") return;
+        const input = controls(row, ".setting-value:not(.setting-value-binding)") || controls(row, ".setting-value");
+        const reveal = controls(row, ".reveal-secret");
+        if (input) {
+            input.value = "";
+            input.type = "password";
+        }
+        if (reveal) {
+            reveal.textContent = "Reveal secret";
+            reveal.setAttribute("aria-expanded", "false");
+            reveal.setAttribute("aria-label", `Reveal ${row.dataset.displayName || "secret"}`);
+        }
+    }
+
+    function focusAfterEdit(row) {
+        (row.hidden ? statusFilter || search : controls(row, ".setting-change"))?.focus?.();
+    }
+
+    function closeEditCancelDialog(discard = false) {
+        if (!editCancelDialog) return;
+        const row = editCancelDialog._row;
+        const trigger = editCancelDialog._trigger;
+        const discardEdit = editCancelDialog._discardEdit;
+        if (editCancelDialog.open) editCancelDialog.close();
+        editCancelDialog._row = null;
+        editCancelDialog._trigger = null;
+        editCancelDialog._discardEdit = null;
+        if (discard) discardEdit?.();
+        else (row?.dataset?.editing === "true"
+            ? controls(row, ".setting-value:not(.setting-value-binding)") || controls(row, ".ip-prefix-input, .ip-prefix-add") || controls(row, ".image-choose-another")
+            : trigger)?.focus?.();
+    }
+
+    function openEditCancelDialog(row, trigger, discardEdit) {
+        if (!editCancelDialog?.showModal) {
+            discardEdit?.();
+            return false;
+        }
+        editCancelDialog._row = row;
+        editCancelDialog._trigger = trigger;
+        editCancelDialog._discardEdit = discardEdit;
+        editCancelDialog.showModal();
+        editCancelDialog.querySelector?.("[data-edit-cancel-keep]")?.focus?.();
+        return true;
+    }
+
+    function clearRevertTarget() {
+        if (!revertDialog) return;
+        const html = revertDialog.querySelector?.("[data-revert-html]");
+        const text = revertDialog.querySelector?.("[data-revert-text]");
+        const friendly = revertDialog.querySelector?.("[data-revert-friendly]");
+        const image = revertDialog.querySelector?.("[data-revert-image]");
+        const none = revertDialog.querySelector?.("[data-revert-none]");
+        const sensitive = revertDialog.querySelector?.("[data-revert-sensitive]");
+        [html, text, friendly, image, none, sensitive].forEach((element) => { if (element) element.hidden = true; });
+        const preview = image?.querySelector?.("[data-revert-image-preview]");
+        if (preview) {
+            preview.hidden = true;
+            preview.removeAttribute?.("src");
+        }
+        const file = image?.querySelector?.("[data-revert-image-file]");
+        if (file) file.textContent = "";
+    }
+
+    function openRevertDialog(row, trigger) {
+        if (!revertDialog?.showModal) return false;
+        if (row?.dataset?.editing === "true") return false;
+        const hasInherited = row?.dataset?.hasInherited === "true";
+        const sensitive = row?.dataset?.sensitive === "true";
+        const image = row?.dataset?.valueType === "image";
+        const source = row?.dataset?.inheritedSource || "the inherited scope";
+        const title = revertDialog.querySelector?.("#revert-confirm-title");
+        const explanation = revertDialog.querySelector?.("[data-revert-explanation]");
+        const keep = revertDialog.querySelector?.("[data-revert-keep]");
+        const affirm = revertDialog.querySelector?.("[data-revert-affirm]");
+        if (title) title.textContent = hasInherited
+            ? `Revert to ${source} ${image ? "image" : "value"}?`
+            : image ? "Remove image customization?" : "Remove customization?";
+        if (explanation) explanation.textContent = hasInherited
+            ? sensitive
+                ? `An inherited value is configured by ${source}. The inherited secret cannot be displayed.`
+                : `This setting will use the value inherited from ${source}.`
+            : "No inherited value is configured for this setting. Removing this customization will leave the setting not configured.";
+        if (keep) keep.textContent = image ? "Keep current image" : "Keep current value";
+        if (affirm) affirm.textContent = hasInherited ? image ? "Use inherited image" : "Use inherited value" : image ? "Remove customization" : "Remove customization";
+
+        clearRevertTarget();
+        const html = revertDialog.querySelector?.("[data-revert-html]");
+        const text = revertDialog.querySelector?.("[data-revert-text]");
+        const friendly = revertDialog.querySelector?.("[data-revert-friendly]");
+        const imageTarget = revertDialog.querySelector?.("[data-revert-image]");
+        const none = revertDialog.querySelector?.("[data-revert-none]");
+        const sensitiveTarget = revertDialog.querySelector?.("[data-revert-sensitive]");
+        if (!hasInherited) {
+            if (none) none.hidden = false;
+        } else if (sensitive) {
+            if (sensitiveTarget) sensitiveTarget.hidden = false;
+        } else if (image) {
+            const preview = imageTarget?.querySelector?.("[data-revert-image-preview]");
+            const file = imageTarget?.querySelector?.("[data-revert-image-file]");
+            if (preview && row.dataset.imageInheritedPreviewUrl) {
+                preview.src = row.dataset.imageInheritedPreviewUrl;
+                preview.hidden = false;
+            }
+            if (file) file.textContent = row.dataset.imageInheritedFileName || (row.dataset.imageInheritedMissing === "true" ? "Inherited image is missing." : "No image configured.");
+            if (imageTarget) imageTarget.hidden = false;
+        } else if (row?.dataset?.inheritedHtml) {
+            if (html) { updateHtmlPreview(html, row.dataset.inheritedHtml); html.hidden = false; }
+        } else if (row?.dataset?.valueType === "longstring" || row?.dataset?.valueType === "emailtemplate") {
+            if (text) { text.textContent = row.dataset.inheritedValue || "Blank"; text.hidden = false; }
+        } else if (friendly) {
+            friendly.textContent = row.dataset.inheritedSummary || displayValue(row, row.dataset.inheritedValue, true);
+            friendly.hidden = false;
+        }
+
+        revertDialog._row = row;
+        revertDialog._trigger = trigger || controls(row, ".setting-revert");
+        revertDialog.showModal();
+        revertDialog.querySelector?.("[data-revert-keep]")?.focus?.();
+        return true;
+    }
+
+    function closeRevertDialog(confirm = false) {
+        if (!revertDialog) return;
+        const row = revertDialog._row;
+        const trigger = revertDialog._trigger;
+        if (revertDialog.open) revertDialog.close();
+        if (confirm && row?._applyRevert) {
+            row._applyRevert();
+            focusAfterEdit(row);
+        } else {
+            trigger?.focus?.();
+        }
+        revertDialog._row = null;
+        revertDialog._trigger = null;
+    }
+
+    // Wait for native focus scrolling and pointer activation before measuring the sticky bar.
+    editor?.addEventListener("focusin", ({ target }) => requestAnimationFrame(() => {
+        const actions = editor.querySelector(".settings-actions");
+        if (document.activeElement !== target || actions.hidden || actions.contains(target) || target.matches(":active")) return;
+        const margin = 16;
+        const rect = target.getBoundingClientRect();
+        const bottom = Math.min(window.innerHeight, actions.getBoundingClientRect().top) - margin;
+        const delta = rect.top < margin || rect.height > bottom - margin ? rect.top - margin : Math.max(0, rect.bottom - bottom);
+        if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+    }));
+
+    function updatePendingActions(settingsForm = editor) {
         if (!settingsForm) return;
-        const actions = settingsForm.querySelector(".settings-actions");
+        const actions = settingsForm.querySelector?.(".settings-actions");
         if (!actions) return;
-        const count = settingsForm.querySelectorAll('.setting-row[data-dirty="true"]').length;
-        const status = actions.querySelector(".pending-changes-status");
+        const count = settingsForm.querySelectorAll?.('.setting-row[data-dirty="true"]')?.length || 0;
         actions.hidden = count === 0;
+        const status = actions.querySelector?.(".pending-changes-status");
         if (status) status.textContent = count === 0 ? "" : `${count} ${count === 1 ? "change" : "changes"} unsaved in this browser`;
         actions.querySelectorAll?.("[data-label-template]")?.forEach((button) => {
             button.textContent = button.dataset.labelTemplate.replace("{count}", count).replace("{noun}", count === 1 ? "change" : "changes");
         });
+        if (statusFilter?.value === "unsaved") applyFilters();
     }
 
-    function safeBrowserSummary(row, value, operation) {
-        if (operation === "RemoveOverride") return "Will use inherited value";
-        if (row.dataset.sensitive === "true") return "New value entered";
-        const valueType = row.dataset.valueType;
-        if (valueType === "boolean") return String(value).toLowerCase() === "true" ? "Yes" : "No";
-        if (valueType === "html") return "HTML configured";
-        if (valueType === "emailtemplate") return "Email template configured";
-        if (valueType === "longstring") {
-            const normalized = String(value ?? "").replace(/\s+/g, " ").trim();
-            if (!normalized) return "Blank";
-            return normalized.length <= 120 ? normalized : `${normalized.slice(0, 120).trimEnd()}…`;
-        }
-        return String(value ?? "").trim() || "Blank";
+    function initializeRowPresentation(row, settingsForm, baseline) {
+        const summary = controls(row, ".summary-value");
+        const status = controls(row, ".setting-status > span");
+        const scopeStatus = controls(row, ".setting-scope-status");
+        const cleanSummary = summary?.textContent;
+        const cleanTitle = summary?.getAttribute("title");
+        const cleanScope = scopeStatus.textContent;
+        const idle = controls(row, "[data-idle-surface]");
+        const editorSurface = controls(row, "[data-editor-surface]");
+        const change = controls(row, ".setting-change");
+        const apply = controls(row, ".setting-apply");
+        const cancel = controls(row, ".setting-cancel");
+        const revert = controls(row, ".setting-revert");
+
+        return function renderRow(applied, editing, options = {}) {
+            const dirty = !sameState(row, applied, baseline);
+            row.dataset.dirty = String(dirty);
+            row.dataset.editing = String(editing);
+            setBindingEnabled(row, dirty, applied);
+            idle.hidden = editing;
+            editorSurface.hidden = !editing;
+            change.hidden = editing;
+            apply.hidden = !editing;
+            cancel.hidden = !editing;
+            revert.hidden = editing || applied.operation !== "Upsert";
+            scopeStatus.textContent = editing ? "Editing" : dirty ? "Unsaved in this browser" : cleanScope;
+
+            // Batch table rows have no disclosure summary.
+            if (summary) {
+                summary.textContent = dirty ? `Unsaved: ${pendingSummary(row, applied)}` : cleanSummary;
+                const title = dirty ? summary.textContent : cleanTitle;
+                if (title == null) summary.removeAttribute("title");
+                else summary.setAttribute("title", title);
+                status.textContent = dirty ? "Unsaved in this browser" : cleanScope;
+            }
+            if (options.updateActions !== false) updatePendingActions(settingsForm);
+        };
     }
 
-    function renderBrowserPendingSummary(row, value, operation) {
-        const summary = row.querySelector?.(".summary-value");
-        const status = row.querySelector?.(".setting-status");
-        const pendingValue = safeBrowserSummary(row, value, operation);
-        const text = operation === "RemoveOverride" ? pendingValue : `Unsaved: ${pendingValue}`;
-        if (summary) {
-            summary.textContent = text;
-            summary.setAttribute?.("title", text);
-        }
-        if (status) status.textContent = "Unsaved in this browser";
-        row.dataset.browserState = "unsaved";
-    }
-
-    function clearEditSessionStatus(settingsForm = form, status = editStatus) {
+    function syncBlockingStatus(settingsForm = editor, status = statusRegion) {
         if (!status) return;
-        const hasCandidate = Boolean(settingsForm?.querySelector?.('.setting-row[data-candidate-operation]'));
-        if (hasCandidate) {
-            status.textContent = candidateEditBlockedMessage;
-            status.dataset.statusKind = "blocking";
-            status.hidden = false;
-            return "candidate";
-        }
         if (hasImageUpload(settingsForm)) {
             status.textContent = imageUploadBlockedMessage;
             status.dataset.statusKind = "blocking";
             status.hidden = false;
             return "upload";
         }
-        const isBlockingStatus = status.dataset?.statusKind === "blocking"
-            || status.textContent === candidateEditBlockedMessage
-            || status.textContent === imageUploadBlockedMessage;
-        if (!isBlockingStatus) return;
-        delete status.dataset.statusKind;
-        status.hidden = true;
-        status.textContent = "";
+        if (status.dataset?.statusKind === "blocking") {
+            delete status.dataset.statusKind;
+            status.hidden = true;
+            status.textContent = "";
+        }
+    }
+
+    function initializeStandardRow(row, settingsForm = editor) {
+        const baseline = baselineState(row);
+        const renderRow = initializeRowPresentation(row, settingsForm, baseline);
+        const sensitive = row.dataset.sensitive === "true";
+        let applied = baseline;
+        // Native controls can strip line breaks or whitespace. Keep the accepted
+        // opening value separate from the source spelling used for submission.
+        let initialEditorValue;
+        const currentSource = () => applied.operation === "Upsert" ? applied.value : sourceValue(row, row.dataset.inheritedValue);
+        const readEditor = () => editorValue(row, currentSource());
+        row._settingsProposedState = () => applied;
+        // An incomplete native date or number may be empty without firing an input event.
+        row._hasTemporaryChanges = () => valueControls(row).some(control => control.validity?.badInput) || readEditor() !== initialEditorValue;
+
+        function resetControls() {
+            if (sensitive) resetSensitiveEditor(row);
+            else setEditorValue(row, currentSource());
+        }
+
+        function beginEdit() {
+            if (initialEditorValue !== undefined) return;
+            resetControls();
+            initialEditorValue = readEditor();
+            updateEditorAvailability(row, true);
+            renderRow(applied, true);
+            (valueControls(row)[0] || controls(row, ".ip-prefix-input"))?.focus?.();
+        }
+
+        function finishEdit(next, options) {
+            applied = next;
+            initialEditorValue = undefined;
+            resetControls();
+            updateEditorAvailability(row, false);
+            updateIdleSurface(row, applied);
+            renderRow(applied, false, options);
+        }
+
+        function discardEdit() {
+            if (initialEditorValue === undefined) return;
+            finishEdit(applied);
+            focusAfterEdit(row);
+        }
+
+        function applyEdit() {
+            if (initialEditorValue === undefined) return;
+            const invalid = valueControls(row).find(control => !control.disabled && control.checkValidity && !control.checkValidity());
+            if (invalid) {
+                invalid.reportValidity?.();
+                return;
+            }
+            const value = readEditor();
+            if (sensitive && !value) {
+                discardEdit();
+                return;
+            }
+            finishEdit({ operation: "Upsert", value: value === initialEditorValue ? currentSource() : normalizeValue(row, value) });
+            focusAfterEdit(row);
+        }
+
+        const cancel = controls(row, ".setting-cancel");
+        controls(row, ".setting-change").addEventListener("click", beginEdit);
+        controls(row, ".setting-apply").addEventListener("click", applyEdit);
+        cancel.addEventListener("click", () => openEditCancelDialog(row, cancel, discardEdit));
+        row._applyRevert = () => finishEdit({ operation: "RemoveOverride", value: "" });
+        controls(row, ".setting-revert").addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
+
+        const reveal = controls(row, ".reveal-secret");
+        reveal?.addEventListener("click", () => {
+            const value = valueControls(row)[0];
+            if (!value) return;
+            const revealing = value.type === "password";
+            value.type = revealing ? "text" : "password";
+            reveal.setAttribute("aria-expanded", revealing.toString());
+            reveal.textContent = revealing ? "Hide secret" : "Reveal secret";
+            reveal.setAttribute("aria-label", `${revealing ? "Hide" : "Reveal"} ${row.dataset.displayName || "secret"}`);
+        });
+
+        const prefixEditor = controls(row, "[data-ip-prefix-editor]");
+        const addPrefix = controls(row, ".ip-prefix-add");
+        const createPrefixRow = (initialValue = "") => {
+            const wrapper = document.createElement("div");
+            wrapper.className = "ip-prefix-row";
+            const input = document.createElement("input");
+            input.className = "ip-prefix-input";
+            input.type = "text";
+            input.value = initialValue;
+            input.setAttribute("aria-label", "On-site IP prefix");
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "ip-prefix-remove";
+            remove.textContent = "Remove";
+            wrapper.append(input, remove);
+            remove.addEventListener("click", () => {
+                if (remove.disabled) return;
+                const next = controls(wrapper.nextElementSibling, ".ip-prefix-input") || controls(wrapper.previousElementSibling, ".ip-prefix-input") || addPrefix;
+                wrapper.remove();
+                next.focus();
+            });
+            return wrapper;
+        };
+        row._createPrefixRow = createPrefixRow;
+        addPrefix?.addEventListener("click", () => {
+            if (addPrefix.disabled) return;
+            const wrapper = createPrefixRow();
+            prefixEditor?.insertBefore(wrapper, addPrefix);
+            wrapper.children?.[0]?.focus?.();
+        });
+
+        row._discardPendingChange = options => finishEdit(baseline, options);
+        updateEditorAvailability(row, false);
+        updateIdleSurface(row, applied);
+        renderRow(applied, false);
+    }
+
+    function pendingSummary(row, applied) {
+        if (row.dataset.valueType !== "image") return safeBrowserSummary(row, applied.value, applied.operation);
+        if (applied.missing) return "Inherited image missing";
+        return applied.fileName || "Remove customization";
     }
 
     function initializeImageRow(row, settingsForm) {
-        const activeForm = settingsForm || form;
-        const uploadTrigger = row.querySelector(".image-upload-trigger");
-        const chooseAnother = row.querySelector(".image-choose-another");
-        const undo = row.querySelector(".image-undo-pending");
-        const inherit = row.querySelector(".image-inherit-action");
-        const imageFile = row.querySelector(".image-file");
-        const pending = row.querySelector(".image-pending") || row.querySelector(".image-browser-pending");
-        const pendingPreview = pending?.querySelector(".image-pending-preview") || pending?.querySelector("img");
-        const pendingFileName = pending?.querySelector(".image-pending-file-name");
-        const uploadStatus = pending?.querySelector(".image-upload-status");
-        const operation = row.querySelector(".operation");
-        const value = row.querySelector(".setting-value");
-        const summaryValue = row.querySelector(".summary-value");
-        const settingStatus = row.querySelector(".setting-status");
-        const changeIndex = row.querySelector(".change-index");
-        const changeKey = row.querySelector(".change-key");
-        const serverState = {
-            operation: operation?.value || "Upsert",
-            value: value?.value || "",
-            dirty: row.dataset.dirty === "true",
-            appliedOperation: row.dataset.appliedOperation || "Upsert",
-            indexDisabled: changeIndex?.disabled ?? true,
-            keyDisabled: changeKey?.disabled ?? true,
-            operationDisabled: operation?.disabled ?? true,
-            valueDisabled: value?.disabled ?? true,
-            summaryValue: summaryValue?.textContent || "",
-            summaryTitle: summaryValue?.getAttribute?.("title"),
-            status: settingStatus?.textContent || "",
-            inheritHidden: inherit?.hidden ?? true
+        const activeForm = settingsForm || editor;
+        const chooseAnother = controls(row, ".image-choose-another");
+        const change = controls(row, ".setting-change");
+        const apply = controls(row, ".setting-apply");
+        const cancel = controls(row, ".setting-cancel");
+        const revert = controls(row, ".setting-revert");
+        const imageFile = controls(row, ".image-file");
+        const pending = controls(row, ".image-pending") || controls(row, ".image-browser-pending");
+        const pendingPreview = controls(pending, ".image-pending-preview") || controls(pending, "img");
+        const pendingFileName = controls(pending, ".image-pending-file-name");
+        const uploadStatus = controls(pending, ".image-upload-status");
+        const idleSurface = controls(row, "[data-idle-surface]");
+        const baseline = {
+            ...baselineState(row),
+            fileName: row.dataset.imageIdleFileName,
+            previewUrl: row.dataset.imageIdlePreviewUrl,
+            missing: row.dataset.imageIdleMissing === "true"
         };
-        const imageState = {
-            pendingOperation: null,
-            assetId: null,
-            fileName: "",
-            previewUrl: "",
-            status: "",
-            error: false,
-            objectUrl: null,
-            uploadPromise: null,
-            uploadFallback: null,
-            requestVersion: 0
-        };
+        const renderRow = initializeRowPresentation(row, activeForm, baseline);
+        let applied = baseline;
+        let editing = false;
+        let staged = null;
+        let upload = null;
+        let uploadError = "";
 
-        function setBindingEnabled(enabled, selectedOperation) {
-            [changeIndex, changeKey, operation].filter(Boolean).forEach((control) => { control.disabled = !enabled; });
-            if (value) value.disabled = !enabled || selectedOperation === "RemoveOverride";
+        function releasePreview(image) {
+            if (image?.previewUrl?.startsWith("blob:")) globalThis.URL.revokeObjectURL(image.previewUrl);
         }
 
-        function revokeObjectUrl() {
-            if (imageState.objectUrl && globalThis.URL?.revokeObjectURL) globalThis.URL.revokeObjectURL(imageState.objectUrl);
-            imageState.objectUrl = null;
-        }
+        row._settingsProposedState = () => applied;
+        row._hasTemporaryChanges = () => Boolean(upload || staged || uploadError);
 
-        function pendingSnapshot() {
-            if (!imageState.pendingOperation) return null;
-            return {
-                operation: imageState.pendingOperation,
-                assetId: imageState.assetId,
-                fileName: imageState.fileName,
-                previewUrl: imageState.previewUrl,
-                status: imageState.status,
-                error: imageState.error
-            };
-        }
-
-        function setPendingState(snapshot) {
-            revokeObjectUrl();
-            imageState.pendingOperation = snapshot?.operation || null;
-            imageState.assetId = snapshot?.assetId || null;
-            imageState.fileName = snapshot?.fileName || "";
-            imageState.previewUrl = snapshot?.previewUrl || "";
-            imageState.status = snapshot?.status || "";
-            imageState.error = snapshot?.error || false;
+        function renderImageIdle() {
+            const card = controls(idleSurface, "[data-idle-image-card]");
+            if (!card) return;
+            const preview = controls(card, "[data-idle-image-preview]");
+            const file = controls(card, "[data-idle-image-file]");
+            const message = controls(card, "[data-idle-image-message]");
+            const { fileName, previewUrl, missing } = applied;
+            if (preview) {
+                preview.hidden = !previewUrl;
+                if (previewUrl) preview.src = previewUrl;
+                else preview.removeAttribute?.("src");
+            }
+            if (file) { file.hidden = !fileName; file.textContent = fileName || ""; }
+            if (message) {
+                message.hidden = Boolean(fileName);
+                message.classList.toggle("setting-missing-asset", Boolean(missing));
+                message.textContent = missing ? (applied === baseline ? "Image missing" : pendingSummary(row, applied)) : "Not configured";
+            }
         }
 
         function renderPending() {
             if (!pending) return;
-            const visible = Boolean(imageState.pendingOperation || imageState.status);
-            pending.hidden = !visible;
-            const isRemoval = imageState.pendingOperation === "RemoveOverride";
-            const heading = pending.querySelector(".image-pending-heading");
-            if (heading) heading.textContent = isRemoval ? "Unsaved image change" : "Unsaved replacement";
+            const selection = upload || staged;
+            pending.hidden = !selection && !uploadError;
             if (pendingPreview) {
-                pendingPreview.hidden = !imageState.previewUrl || isRemoval && !imageState.previewUrl;
-                if (imageState.previewUrl) pendingPreview.src = imageState.previewUrl;
+                pendingPreview.hidden = !selection?.previewUrl;
+                if (selection?.previewUrl) pendingPreview.src = selection.previewUrl;
                 else pendingPreview.removeAttribute?.("src");
             }
-            if (pendingFileName) pendingFileName.textContent = imageState.fileName;
+            if (pendingFileName) pendingFileName.textContent = selection?.fileName || "";
             if (uploadStatus) {
-                uploadStatus.textContent = imageState.status || "";
-                uploadStatus.classList?.toggle?.("image-upload-error", imageState.error);
+                uploadStatus.textContent = upload ? "Uploading image…" : uploadError || (staged ? `${staged.fileName} is ready to save.` : "");
+                uploadStatus.classList?.toggle?.("image-upload-error", Boolean(uploadError));
             }
-            if (chooseAnother) chooseAnother.hidden = isRemoval;
-            if (undo) {
-                undo.hidden = !imageState.pendingOperation;
-                undo.textContent = isRemoval ? "Undo image change" : "Undo replacement";
-            }
+            if (chooseAnother) chooseAnother.textContent = selection ? "Choose another image" : "Choose image";
         }
 
-        function updateSummary() {
-            if (!summaryValue) return;
-            if (imageState.pendingOperation === "Upsert") {
-                summaryValue.textContent = `Unsaved: ${imageState.fileName || "new image"}`;
-                summaryValue.setAttribute?.("title", summaryValue.textContent);
-                if (settingStatus) settingStatus.textContent = "Unsaved in this browser";
-                row.dataset.browserState = "unsaved";
-            } else if (imageState.pendingOperation === "RemoveOverride") {
-                const summary = row.dataset.imageHasInherited === "true" ? "Unsaved: use inherited image" : "Unsaved: remove image";
-                summaryValue.textContent = summary;
-                summaryValue.setAttribute?.("title", summary);
-                if (settingStatus) settingStatus.textContent = "Unsaved in this browser";
-                row.dataset.browserState = "unsaved";
-            } else {
-                summaryValue.textContent = serverState.summaryValue;
-                if (serverState.summaryTitle === null) summaryValue.removeAttribute?.("title");
-                else summaryValue.setAttribute?.("title", serverState.summaryTitle);
-                if (settingStatus) settingStatus.textContent = serverState.status;
-                delete row.dataset.browserState;
-            }
-        }
-
-        function updateImagePresentation() {
+        function renderImage(options = {}) {
+            if (upload) row.dataset.imageUploading = "true";
+            else delete row.dataset.imageUploading;
+            if (imageFile) imageFile.disabled = !editing;
+            renderRow(applied, editing, options);
+            renderImageIdle();
+            syncBlockingStatus(activeForm);
             renderPending();
-            updateSummary();
         }
 
-        function cancelUpload() {
-            imageState.requestVersion++;
-            imageState.uploadPromise = null;
-            imageState.uploadFallback = null;
-            delete row.dataset.imageUploading;
-            revokeObjectUrl();
+        function finishEdit(next, options) {
+            if (applied !== next) releasePreview(applied);
+            if (staged !== next) releasePreview(staged);
+            releasePreview(upload);
+            applied = next;
+            upload = staged = null;
+            uploadError = "";
+            editing = false;
+            renderImage(options);
         }
 
-        function restoreServerState(errorMessage = "") {
-            cancelUpload();
-            if (imageFile) imageFile.value = "";
-            if (operation) operation.value = serverState.operation;
-            if (value) value.value = serverState.value;
-            row.dataset.dirty = serverState.dirty.toString();
-            row.dataset.appliedOperation = serverState.appliedOperation;
-            if (changeIndex) changeIndex.disabled = serverState.indexDisabled;
-            if (changeKey) changeKey.disabled = serverState.keyDisabled;
-            if (operation) operation.disabled = serverState.operationDisabled;
-            if (value) value.disabled = serverState.valueDisabled;
-            if (inherit) inherit.hidden = serverState.inheritHidden;
-            delete row.dataset.imagePendingFileName;
-            delete row.dataset.imagePendingAction;
-            setPendingState(null);
-            imageState.status = errorMessage;
-            imageState.error = Boolean(errorMessage);
-            updateImagePresentation();
-            updatePendingActions(activeForm);
-            clearEditSessionStatus(activeForm);
+        function beginImageEdit() {
+            if (editing) return;
+            editing = true;
+            renderImage();
+            chooseAnother?.focus?.();
+            imageFile?.click?.();
         }
 
-        function markUpsert(assetId, fileName, previewUrl) {
-            imageState.pendingOperation = "Upsert";
-            imageState.assetId = assetId;
-            imageState.fileName = fileName;
-            imageState.previewUrl = previewUrl;
-            imageState.error = false;
-            imageState.status = `${fileName} is ready to save.`;
-            if (value) value.value = String(assetId);
-            if (operation) operation.value = "Upsert";
-            row.dataset.appliedOperation = "Upsert";
-            row.dataset.dirty = "true";
-            row.dataset.imagePendingFileName = fileName;
-            row.dataset.imagePendingAction = "Upsert";
-            setBindingEnabled(true, "Upsert");
-            if (inherit) inherit.hidden = false;
-            updateImagePresentation();
-            updatePendingActions(activeForm);
+        function applyImageEdit() {
+            if (!editing || upload || (uploadError && !staged)) return;
+            finishEdit(staged || applied);
+            focusAfterEdit(row);
+        }
+
+        function discardImageEdit() {
+            finishEdit(applied);
+            focusAfterEdit(row);
         }
 
         async function uploadImage(file) {
-            if (!imageFile?.dataset.uploadUrl || !file) return false;
-            const currentPending = imageState.pendingOperation === "RemoveOverride" || imageState.assetId
-                ? pendingSnapshot()
-                : null;
-            const fallback = imageState.uploadFallback || currentPending;
-            cancelUpload();
-            imageState.uploadFallback = fallback;
-            imageState.pendingOperation = "Upsert";
-            imageState.assetId = fallback?.assetId || null;
-            imageState.fileName = file.name;
-            imageState.previewUrl = globalThis.URL?.createObjectURL?.(file) || "";
-            imageState.status = "Uploading image…";
-            imageState.error = false;
-            const requestVersion = ++imageState.requestVersion;
-            row.dataset.imageUploading = "true";
-            updateImagePresentation();
-            clearEditSessionStatus(activeForm);
+            if (!editing || !imageFile?.dataset.uploadUrl || !file) return;
+            releasePreview(upload);
+            const request = { fileName: file.name, previewUrl: globalThis.URL?.createObjectURL?.(file) || "" };
+            upload = request;
+            uploadError = "";
+            renderImage();
 
             const payload = new FormData();
             payload.append("file", file, file.name);
@@ -375,261 +856,184 @@
             if (token) payload.append("__RequestVerificationToken", token.value);
             if (organization) payload.append("organizationId", organization.value);
             if (formCode) payload.append("formCode", formCode.value);
+            try {
+                const response = await fetch(imageFile.dataset.uploadUrl, { method: "POST", body: payload });
+                if (upload !== request) return;
+                const result = await response.json().catch(() => null);
+                if (upload !== request) return;
+                const assetId = Number(result?.assetId);
+                if (!response.ok || !Number.isInteger(assetId) || assetId <= 0) throw new Error(result?.error || "The image could not be uploaded.");
 
-            imageState.uploadPromise = fetch(imageFile.dataset.uploadUrl, { method: "POST", body: payload })
-                .then(async (response) => {
-                    if (requestVersion !== imageState.requestVersion) return false;
-                    let result = null;
-                    try { result = await response.json(); } catch { /* use generic response error */ }
-                    const assetId = Number(result?.assetId);
-                    if (!response.ok || !Number.isInteger(assetId) || assetId <= 0) {
-                        throw new Error(result?.error || "The image could not be uploaded.");
-                    }
-                    const safeFileName = result.fileName || file.name;
-                    const previewUrl = result.previewUrl || imageState.previewUrl;
-                    if (result.previewUrl) revokeObjectUrl();
-                    imageState.uploadFallback = null;
-                    delete row.dataset.imageUploading;
-                    markUpsert(assetId, safeFileName, previewUrl);
-                    clearEditSessionStatus(activeForm);
-                    return true;
-                })
-                .catch((error) => {
-                    if (requestVersion !== imageState.requestVersion) return false;
-                    const previous = imageState.uploadFallback;
-                    const message = error.message || "The image could not be uploaded.";
-                    if (previous?.operation) {
-                        setPendingState(previous);
-                        imageState.status = previous.operation === "RemoveOverride"
-                            ? "The replacement could not be uploaded; the pending image change remains selected."
-                            : `The replacement could not be uploaded; ${previous.fileName} remains selected.`;
-                        imageState.error = true;
-                        if (value && previous.assetId) value.value = String(previous.assetId);
-                        if (operation) operation.value = previous.operation;
-                        row.dataset.imagePendingAction = previous.operation;
-                        row.dataset.dirty = "true";
-                        row.dataset.appliedOperation = previous.operation;
-                        if (previous.operation === "Upsert") row.dataset.imagePendingFileName = previous.fileName;
-                        else delete row.dataset.imagePendingFileName;
-                        setBindingEnabled(true, previous.operation);
-                    } else {
-                        restoreServerState(message);
-                        return false;
-                    }
-                    delete row.dataset.imageUploading;
-                    imageState.uploadFallback = null;
-                    updateImagePresentation();
-                    updatePendingActions(activeForm);
-                    clearEditSessionStatus(activeForm);
-                    return false;
-                })
-                .finally(() => {
-                    if (requestVersion === imageState.requestVersion) imageState.uploadPromise = null;
-                });
-            return imageState.uploadPromise;
+                releasePreview(staged);
+                if (result.previewUrl) releasePreview(request);
+                staged = {
+                    operation: "Upsert", value: String(assetId),
+                    fileName: result.fileName || file.name, previewUrl: result.previewUrl || request.previewUrl
+                };
+            } catch (error) {
+                if (upload !== request) return;
+                releasePreview(request);
+                uploadError = staged
+                    ? `The replacement could not be uploaded; ${staged.fileName} remains selected.`
+                    : error.message || "The image could not be uploaded.";
+            }
+            upload = null;
+            renderImage();
         }
 
-        function openFileChooser() {
-            imageFile?.focus?.();
-            imageFile?.click?.();
-        }
-
-        function selectInheritedOrRemove() {
-            cancelUpload();
-            const hasInherited = row.dataset.imageHasInherited === "true";
-            const inheritedMissing = row.dataset.imageInheritedMissing === "true";
-            const previewUrl = inheritedMissing ? "" : row.dataset.imageInheritedPreviewUrl || "";
-            const fileName = inheritedMissing ? "" : row.dataset.imageInheritedFileName || (hasInherited ? "Inherited image" : "");
-            imageState.pendingOperation = "RemoveOverride";
-            imageState.assetId = null;
-            imageState.fileName = fileName;
-            imageState.previewUrl = previewUrl;
-            imageState.status = inheritedMissing
-                ? "The inherited uploaded image is missing. Saving this change will use the inherited image setting."
-                : hasInherited ? "Use inherited image." : "No image will be configured.";
-            imageState.error = false;
-            if (operation) operation.value = "RemoveOverride";
-            row.dataset.appliedOperation = "RemoveOverride";
-            row.dataset.dirty = "true";
-            row.dataset.imagePendingAction = "RemoveOverride";
-            delete row.dataset.imagePendingFileName;
-            setBindingEnabled(true, "RemoveOverride");
-            updateImagePresentation();
-            updatePendingActions(activeForm);
-            clearEditSessionStatus(activeForm);
-        }
-
-        function undoImageChange() {
-            restoreServerState();
-        }
-
-        row._discardPendingChange = undoImageChange;
-        uploadTrigger?.addEventListener("click", openFileChooser);
-        chooseAnother?.addEventListener("click", openFileChooser);
-        undo?.addEventListener("click", undoImageChange);
-        inherit?.addEventListener("click", selectInheritedOrRemove);
+        change?.addEventListener("click", beginImageEdit);
+        apply?.addEventListener("click", applyImageEdit);
+        cancel?.addEventListener("click", () => openEditCancelDialog(row, cancel, discardImageEdit));
+        row._applyRevert = () => finishEdit(baseline.operation === "RemoveOverride" ? baseline : {
+            operation: "RemoveOverride", value: "",
+            fileName: row.dataset.imageInheritedFileName,
+            previewUrl: row.dataset.imageInheritedPreviewUrl,
+            missing: row.dataset.imageInheritedMissing === "true"
+        });
+        revert?.addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
+        chooseAnother?.addEventListener("click", () => imageFile?.click?.());
         imageFile?.addEventListener("change", () => {
             const selected = imageFile.files?.[0];
             imageFile.value = "";
             if (selected) uploadImage(selected);
         });
-        updateImagePresentation();
+        row._discardPendingChange = options => finishEdit(baseline, options);
+        renderImage();
     }
 
-    function initializeStandardRow(row, settingsForm) {
-        const change = row.querySelector(".edit-setting");
-        const inherit = row.querySelector(".inherit-setting");
-        const apply = row.querySelector(".apply-setting");
-        const cancel = row.querySelector(".cancel-setting");
-        const actions = row.querySelector(".edit-actions");
-        const editor = row.querySelector(".value-editor");
-        const message = row.querySelector(".inheritance-message");
-        const operation = row.querySelector(".operation");
-        const value = row.querySelector(".setting-value");
-        let session = null;
-        const summaryValue = row.querySelector(".summary-value");
-        const settingStatus = row.querySelector(".setting-status");
-        const reveal = row.querySelector(".reveal-secret");
-        const serverState = {
-            operation: operation.value,
-            value: value.value,
-            dirty: row.dataset.dirty === "true",
-            appliedOperation: row.dataset.appliedOperation,
-            indexDisabled: row.querySelector(".change-index").disabled,
-            keyDisabled: row.querySelector(".change-key").disabled,
-            operationDisabled: operation.disabled,
-            valueDisabled: value.disabled,
-            summaryValue: summaryValue?.textContent,
-            summaryTitle: summaryValue?.getAttribute?.("title"),
-            status: settingStatus?.textContent,
-            inheritHidden: inherit?.hidden ?? true,
-            inputType: value.type,
-            revealText: reveal?.textContent,
-            revealExpanded: reveal?.getAttribute?.("aria-expanded"),
-            revealLabel: reveal?.getAttribute?.("aria-label")
-        };
+    function initializeRow(row, settingsForm) {
+        // A server-open disclosure can still have its initial toggle queued.
+        if (row.open) restoredSettingRows.add(row);
+        if (typeof row.addEventListener === "function") row.addEventListener("toggle", () => handleSettingRowToggle(row));
+        if (row.dataset?.valueType === "image") initializeImageRow(row, settingsForm);
+        else initializeStandardRow(row, settingsForm);
+    }
 
-        function setBindingEnabled(enabled, selectedOperation) {
-            row.querySelectorAll(".change-index, .change-key, .operation")
-                .forEach((control) => { control.disabled = !enabled; });
-            value.disabled = !enabled || selectedOperation === "RemoveOverride";
+    document.querySelectorAll(".setting-row").forEach((row) => initializeRow(row, editor));
+
+    function imageUploadRows(settingsForm = editor) {
+        return [...(settingsForm?.querySelectorAll?.('.setting-row[data-image-uploading="true"]') || [])];
+    }
+
+    function hasImageUpload(settingsForm = editor) {
+        return imageUploadRows(settingsForm).length > 0;
+    }
+
+    function browserWorkRows(settingsForm = editor) {
+        const work = new Set(controlsAll(settingsForm, '.setting-row[data-dirty="true"]'));
+        for (const row of controlsAll(settingsForm, '.setting-row[data-editing="true"]')) {
+            if (row._hasTemporaryChanges()) work.add(row);
         }
+        return work;
+    }
 
-        function showNormalState() {
-            change.hidden = false;
-            if (inherit) {
-                inherit.hidden = row.dataset.appliedOperation === "RemoveOverride";
-                inherit.setAttribute?.("aria-expanded", "false");
-            }
-            actions.hidden = true;
-            editor.hidden = true;
-            message.hidden = true;
+    function blockActiveEdit(settingsForm, status = statusRegion) {
+        if (!hasImageUpload(settingsForm)) {
+            syncBlockingStatus(settingsForm, status);
+            return false;
         }
+        syncBlockingStatus(settingsForm, status);
+        const row = imageUploadRows(settingsForm)[0];
+        row?.setAttribute?.("open", "");
+        row?.closest?.(".setting-category, .dynamic-settings")?.setAttribute?.("open", "");
+        (row?.querySelector?.(".image-choose-another") || row?.querySelector?.(".image-upload-trigger"))?.focus?.();
+        return true;
+    }
 
-        function beginEdit(candidateOperation) {
-            session = {
-                operation: operation.value,
-                value: value.value,
-                dirty: row.dataset.dirty === "true",
-                indexDisabled: row.querySelector(".change-index").disabled,
-                keyDisabled: row.querySelector(".change-key").disabled,
-                operationDisabled: operation.disabled,
-                valueDisabled: value.disabled
-            };
-            row.dataset.candidateOperation = candidateOperation;
-            setBindingEnabled(false, candidateOperation);
-            value.disabled = candidateOperation === "RemoveOverride";
-            change.hidden = true;
-            if (inherit) {
-                inherit.hidden = true;
-                inherit.setAttribute?.("aria-expanded", "true");
+    function reviewLiveSummary(row) {
+        if (row?.dataset?.liveSummary) return row.dataset.liveSummary;
+        return row?.dataset?.sensitive === "true" && row?.dataset?.liveState !== "notset"
+            ? "Configured"
+            : "Not configured";
+    }
+
+    function reviewProposedSummary(row, { value, operation, fileName }) {
+        if (operation === "RemoveOverride") {
+            const source = row.dataset.inheritedSource || "the inherited scope";
+            if (row.dataset.valueType === "image") {
+                if (row.dataset.hasInherited !== "true") return "No configured image";
+                const warning = row.dataset.imageInheritedMissing === "true" ? " (image currently missing)" : "";
+                return `Use inherited image from ${source}${warning}`;
             }
-            actions.hidden = false;
-            editor.hidden = candidateOperation === "RemoveOverride";
-            message.hidden = candidateOperation !== "RemoveOverride";
-            row.setAttribute("open", "");
-            row.closest(".setting-category, .dynamic-settings")?.setAttribute("open", "");
-            if (candidateOperation === "Upsert") {
-                value.focus();
-            } else {
-                apply.focus();
+            if (row?.dataset?.hasInherited === "true") {
+                const inherited = row.dataset.sensitive === "true" ? "" : row.dataset.inheritedSummary;
+                return inherited ? `Use ${inherited} from ${source}` : `Use inherited value from ${source}`;
             }
-            clearEditSessionStatus(settingsForm);
+            return "Remove customization; no inherited value configured";
         }
-
-        async function applyEdit() {
-            const candidateOperation = row.dataset.candidateOperation;
-            if (!session || !candidateOperation) return;
-            if (candidateOperation === "Upsert" && !value.reportValidity()) return;
-            operation.value = candidateOperation;
-            row.dataset.appliedOperation = candidateOperation;
-            row.dataset.dirty = "true";
-            setBindingEnabled(true, candidateOperation);
-            renderBrowserPendingSummary(row, value.value, candidateOperation);
-            delete row.dataset.candidateOperation;
-            session = null;
-            showNormalState();
-            clearEditSessionStatus(settingsForm);
-            updatePendingActions(settingsForm);
-            change.focus();
+        if (row?.dataset?.valueType === "image") {
+            return fileName || "Uploaded image";
         }
+        const summary = safeBrowserSummary(row, value, operation);
+        return row?.dataset?.baselineMode === "inherit" && row?.dataset?.sensitive !== "true" ? `Customize here: ${summary}` : summary;
+    }
 
-        function cancelEdit() {
-            if (!session) return;
-            const restoreDirty = session.dirty;
-            operation.value = session.operation;
-            value.value = session.value;
-            if (value.nextElementSibling?.classList.contains("html-preview")) {
-                value.dispatchEvent(new Event("input"));
+    function appendReviewRow(tbody, row, state) {
+        const tr = document.createElement("tr");
+        const heading = document.createElement("th");
+        heading.scope = "row";
+        heading.textContent = row.dataset.displayName || "Setting";
+        const live = document.createElement("td");
+        live.className = "review-baseline-column";
+        live.textContent = reviewLiveSummary(row);
+        const proposed = document.createElement("td");
+        proposed.className = "review-pending-column";
+        proposed.textContent = reviewProposedSummary(row, state);
+        tr.append(heading, live, proposed);
+        tbody.append(tr);
+    }
+
+    function populateReviewTable(settingsForm, tableOrBody, options = {}) {
+        const tbody = tableOrBody?.tagName?.toLowerCase() === "tbody" ? tableOrBody : tableOrBody?.querySelector?.("tbody") || tableOrBody;
+        tbody?.replaceChildren?.();
+        let valid = true;
+        settingsForm?.querySelectorAll?.('.setting-row[data-dirty="true"]')?.forEach((row) => {
+            const state = row._settingsProposedState();
+            if (row.dataset.valueType === "image" && state.operation === "Upsert" && (!Number.isInteger(Number(state.value)) || Number(state.value) <= 0)) {
+                if (options.validateImages !== false) {
+                    valid = false;
+                    return;
+                }
             }
-            row.dataset.dirty = session.dirty.toString();
-            row.querySelector(".change-index").disabled = session.indexDisabled;
-            row.querySelector(".change-key").disabled = session.keyDisabled;
-            operation.disabled = session.operationDisabled;
-            value.disabled = session.valueDisabled;
-            delete row.dataset.candidateOperation;
-            session = null;
-            showNormalState();
-            clearEditSessionStatus(settingsForm);
-            updatePendingActions(settingsForm);
-            change.focus();
+            appendReviewRow(tbody, row, state);
+        });
+        return valid;
+    }
+
+    function setReviewDialogMode(mode, count, trigger) {
+        if (!reviewDialog) return;
+        const reviewOnly = mode === "review";
+        reviewDialog.dataset.reviewMode = reviewOnly ? "browser" : "save";
+        reviewDialog._trigger = trigger;
+        const title = reviewDialog.querySelector("#save-confirm-title");
+        const confirm = reviewDialog.querySelector("#confirm-save");
+        const close = reviewDialog.querySelector("#cancel-save");
+        const saveContext = reviewDialog.querySelector("[data-save-review-context]");
+        const browserContext = reviewDialog.querySelector("[data-browser-review-context]");
+        const proposedHeading = reviewDialog.querySelector(".review-pending-column[scope='col']");
+        const caption = reviewDialog.querySelector("caption");
+        if (title) title.textContent = reviewOnly
+            ? `Review ${count} ${count === 1 ? "change" : "changes"}`
+            : trigger?.dataset?.reviewTitle || "Review changes";
+        if (confirm) {
+            confirm.hidden = reviewOnly;
+            if (!reviewOnly) confirm.textContent = trigger?.dataset?.confirmLabel || "Save changes";
         }
+        if (close) close.textContent = reviewOnly ? "Close" : "Cancel";
+        if (saveContext) saveContext.hidden = reviewOnly;
+        if (browserContext) browserContext.hidden = !reviewOnly;
+        if (proposedHeading) proposedHeading.textContent = "Proposed";
+        if (caption) caption.textContent = reviewOnly ? "Browser-pending setting changes" : "Pending setting changes";
+    }
 
-        row._discardPendingChange = () => {
-            operation.value = serverState.operation;
-            value.value = serverState.value;
-            row.dataset.dirty = "false";
-            row.dataset.appliedOperation = serverState.appliedOperation;
-            delete row.dataset.candidateOperation;
-            row.querySelector(".change-index").disabled = serverState.indexDisabled;
-            row.querySelector(".change-key").disabled = serverState.keyDisabled;
-            operation.disabled = serverState.operationDisabled;
-            value.disabled = serverState.valueDisabled;
-            if (summaryValue) {
-                summaryValue.textContent = serverState.summaryValue;
-                if (serverState.summaryTitle === null) summaryValue.removeAttribute?.("title");
-                else summaryValue.setAttribute?.("title", serverState.summaryTitle);
-            }
-            if (settingStatus) settingStatus.textContent = serverState.status;
-            delete row.dataset.browserState;
-            if (inherit) inherit.hidden = serverState.inheritHidden;
-            if (serverState.inputType) value.type = serverState.inputType;
-            if (reveal) {
-                reveal.textContent = serverState.revealText;
-                reveal.setAttribute("aria-expanded", serverState.revealExpanded ?? "false");
-                reveal.setAttribute("aria-label", serverState.revealLabel ?? `Reveal ${row.dataset.displayName}`);
-            }
-            delete row.dataset.browserState;
-            session = null;
-            showNormalState();
-            value.dispatchEvent?.(new Event("input"));
-        };
-
-        change?.addEventListener("click", () => beginEdit("Upsert"));
-        inherit?.addEventListener("click", () => beginEdit("RemoveOverride"));
-        apply?.addEventListener("click", applyEdit);
-        cancel?.addEventListener("click", cancelEdit);
-        showNormalState();
+    function reviewPendingChanges(event) {
+        const table = reviewDialog?.querySelector(".review-table");
+        if (!table) return false;
+        populateReviewTable(editor, table, { validateImages: false });
+        const count = table.querySelector?.("tbody")?.children?.length || 0;
+        if (!count) return false;
+        setReviewDialogMode("review", count, event?.currentTarget || document.querySelector("[data-review-pending]"));
+        return showModal(reviewDialog, "#cancel-save");
     }
 
     function ensureSettingVisible(row, options = {}) {
@@ -639,26 +1043,19 @@
         const rect = row.getBoundingClientRect?.();
         const viewportHeight = globalThis.innerHeight || document.documentElement?.clientHeight || 0;
         if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom) || !viewportHeight) return false;
-
         const margin = Number.isFinite(options.margin) ? options.margin : 32;
         const topMargin = Number.isFinite(options.topMargin) ? options.topMargin : margin;
         const bottomMargin = Number.isFinite(options.bottomMargin) ? options.bottomMargin : margin;
         const availableHeight = viewportHeight - topMargin - bottomMargin;
         const drawerHeight = rect.bottom - rect.top;
         let scrollDelta = 0;
-
         if (drawerHeight > availableHeight) {
-            // A drawer taller than the viewport cannot fit. Keep its important top portion usable
-            // with one deterministic correction instead of chasing both edges.
-            if (rect.top !== topMargin) {
-                scrollDelta = rect.top - topMargin;
-            }
+            if (rect.top !== topMargin) scrollDelta = rect.top - topMargin;
         } else {
             const bottomOverflow = rect.bottom + bottomMargin - viewportHeight;
             if (bottomOverflow > 0) scrollDelta = bottomOverflow;
             else if (rect.top < topMargin) scrollDelta = rect.top - topMargin;
         }
-
         if (!scrollDelta) return false;
         const behavior = options.behavior || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth");
         globalThis.scrollBy?.({ top: scrollDelta, left: 0, behavior });
@@ -668,227 +1065,19 @@
     function scrollOpenedSettingIntoView(row) {
         if (!row?.open) return;
         const schedule = globalThis.requestAnimationFrame || ((callback) => callback());
-        schedule(() => {
-            if (!row.open) return;
-            ensureSettingVisible(row);
-        });
-    }
-
-    function initializeRow(row, settingsForm) {
-        row.addEventListener?.("toggle", () => handleSettingRowToggle(row));
-        if (row.dataset.valueType === "image") {
-            initializeImageRow(row, settingsForm);
-            return;
-        }
-        initializeStandardRow(row, settingsForm);
-    }
-
-    document.querySelectorAll(".setting-row").forEach((row) => initializeRow(row, form));
-    updatePendingActions(form);
-
-    function imageUploadRows(settingsForm = form) {
-        return [...(settingsForm?.querySelectorAll?.('.setting-row[data-image-uploading="true"]') || [])];
-    }
-    function imageUploadRow(settingsForm = form) {
-        return imageUploadRows(settingsForm)[0] || null;
-    }
-    function hasImageUpload(settingsForm = form) {
-        return imageUploadRows(settingsForm).length > 0;
-    }
-    function browserWorkRows(settingsForm = form) {
-        const rows = new Set([
-            ...(settingsForm?.querySelectorAll?.('.setting-row[data-dirty="true"]') || []),
-            ...(settingsForm?.querySelectorAll?.('.setting-row[data-candidate-operation]') || [])
-        ]);
-        imageUploadRows(settingsForm).forEach((row) => rows.add(row));
-        return rows;
-    }
-    function blockActiveEdit(settingsForm, status) {
-        const activeRow = settingsForm?.querySelector?.('.setting-row[data-candidate-operation]');
-        const uploadingRow = hasImageUpload(settingsForm) ? imageUploadRow(settingsForm) : null;
-        if (!activeRow && !uploadingRow) {
-            clearEditSessionStatus(settingsForm, status);
-            return false;
-        }
-        clearEditSessionStatus(settingsForm, status);
-        if (activeRow) {
-            activeRow.setAttribute("open", "");
-            activeRow.closest(".setting-category, .dynamic-settings")?.setAttribute("open", "");
-            status.focus();
-            activeRow.querySelector(".apply-setting").focus();
-            return true;
-        }
-        uploadingRow.setAttribute("open", "");
-        const undo = uploadingRow.querySelector(".image-undo-pending");
-        (undo || uploadingRow.querySelector(".image-upload-trigger"))?.focus();
-        return true;
-    }
-
-    function reviewLiveSummary(row) {
-        if (row.dataset.liveSummary) return row.dataset.liveSummary;
-        if (row.dataset.sensitive === "true") return row.dataset.oldValue ? "configured" : "not configured";
-        return row.dataset.oldValue || "not configured";
-    }
-
-    function reviewProposedSummary(row, value, operation) {
-        if (operation === "RemoveOverride") {
-            if (row.dataset.imageHasInherited === "true" || row.dataset.hasInherited === "true") {
-                const source = row.dataset.inheritedSource || "the inherited scope";
-                const inherited = row.dataset.sensitive === "true" ? "" : row.dataset.inheritedSummary;
-                return inherited ? `use ${inherited} from ${source}` : `use inherited value from ${source}`;
-            }
-            return "remove customization; no inherited value configured";
-        }
-        return safeBrowserSummary(row, value, operation);
-    }
-
-    function populateReviewList(settingsForm, list) {
-        list.replaceChildren();
-        let valid = true;
-        settingsForm.querySelectorAll('.setting-row[data-dirty="true"]').forEach((row) => {
-            const value = row.querySelector(".setting-value");
-            const operation = row.querySelector(".operation");
-            if (row.dataset.valueType === "image") {
-                const assetId = Number(value?.value);
-                if (operation?.value === "Upsert" && (!Number.isInteger(assetId) || assetId <= 0)) {
-                    valid = false;
-                    return;
-                }
-                const item = document.createElement("li");
-                const description = operation?.value === "RemoveOverride"
-                    ? row.dataset.imageHasInherited === "true"
-                        ? row.dataset.imageInheritedMissing === "true" ? "Use inherited image (image currently missing)" : "Use inherited image"
-                        : "Remove image"
-                    : `Replace with “${row.dataset.imagePendingFileName || "uploaded image"}”`;
-                item.textContent = `${row.dataset.displayName}: Live: ${reviewLiveSummary(row)}; New: ${description}.`;
-                list.append(item);
-                return;
-            }
-            const item = document.createElement("li");
-            item.textContent = `${row.dataset.displayName}: Live: ${reviewLiveSummary(row)}; New: ${reviewProposedSummary(row, value.value, operation.value)}.`;
-            list.append(item);
-        });
-        return valid;
-    }
-
-    function handleSaveAttempt(event, settingsForm, status, reviewDialog, isApproved) {
-        if (blockActiveEdit(settingsForm, status)) {
-            event.preventDefault();
-            return "blocked";
-        }
-        if (isApproved) return "approved";
-
-        event.preventDefault();
-        const list = reviewDialog.querySelector("ul");
-        if (!populateReviewList(settingsForm, list)) {
-            status.textContent = "Choose a valid uploaded image before saving.";
-            status.dataset.statusKind = "validation";
-            status.hidden = false;
-            status.focus();
-            return "invalid";
-        }
-        if (!list.children.length) {
-            window.alert("No settings have changed.");
-            return "empty";
-        }
-        const title = reviewDialog.querySelector("#save-confirm-title");
-        const confirm = reviewDialog.querySelector("#confirm-save");
-        if (title) title.textContent = event.submitter?.dataset.reviewTitle || "Review changes";
-        if (confirm) confirm.textContent = event.submitter?.dataset.confirmLabel || "Save changes";
-        reviewDialog.showModal();
-        return "review";
-    }
-
-    globalThis.SettingsEditSessions = { initializeSettingsContext, setNavigationGuard, initializeRow, updatePendingActions, hasImageUpload, blockActiveEdit, populateReviewList, handleSaveAttempt };
-
-    document.querySelectorAll(".reveal-secret").forEach((button) => {
-        button.addEventListener("click", () => {
-            const input = document.getElementById(button.getAttribute("aria-controls"));
-            const revealing = input.type === "password";
-            input.type = revealing ? "text" : "password";
-            button.setAttribute("aria-expanded", revealing.toString());
-            button.textContent = revealing ? "Hide secret" : "Reveal secret";
-            button.setAttribute("aria-label", `${revealing ? "Hide" : "Reveal"} ${button.closest(".setting-row").dataset.displayName}`);
-        });
-    });
-
-    const categories = [...document.querySelectorAll(".setting-category, .dynamic-settings")];
-    const customizedOnly = document.querySelector("#customized-only-filter");
-    const draftOnly = document.querySelector("#draft-only-filter");
-    const searchRegion = document.querySelector(".settings-search");
-    let preFilterDisclosure = null;
-
-    function persistFilterState() {
-        const changes = {};
-        if (search) changes.search = String(search.value ?? "");
-        if (customizedOnly) changes.customizedOnly = Boolean(customizedOnly.checked);
-        if (draftOnly) changes.draftOnly = Boolean(draftOnly.checked);
-        writeUiState(changes);
-    }
-
-    function applyFilters() {
-        const query = search?.value.trim().toLowerCase() || "";
-        const customized = Boolean(customizedOnly?.checked);
-        const draft = Boolean(draftOnly?.checked);
-        const filtering = Boolean(query) || customized || draft;
-        if (filtering && preFilterDisclosure === null) {
-            preFilterDisclosure = new Map(categories.map((category) => [category, category.open]));
-        }
-        let visible = 0;
-        document.querySelectorAll(".setting-row").forEach((row) => {
-            const matchesText = (row.dataset.search || "").includes(query);
-            const matchesCustomized = !customized || row.dataset.customizedHere === "true";
-            const matchesDraft = !draft || row.dataset.draftChange === "true";
-            const matches = matchesText && matchesCustomized && matchesDraft;
-            row.hidden = !matches;
-            if (matches) visible += 1;
-        });
-        categories.forEach((category) => {
-            const hasMatch = category.querySelector(".setting-row:not([hidden])") !== null;
-            if (category.querySelectorAll) {
-                const count = category.querySelector("summary span");
-                const shown = category.querySelectorAll(".setting-row:not([hidden])").length;
-                const total = category.querySelectorAll(".setting-row").length;
-                if (count) count.textContent = `(${filtering ? shown : total})`;
-            }
-            category.hidden = filtering && !hasMatch;
-            if (filtering) category.open = hasMatch;
-        });
-        if (!filtering && preFilterDisclosure !== null) {
-            preFilterDisclosure.forEach((wasOpen, category) => { category.open = wasOpen; category.hidden = false; });
-            preFilterDisclosure = null;
-        }
-        const emptyMessage = visible === 0 && filtering
-            ? query ? "No settings match the current search and filters." : "No settings match the current filters."
-            : "";
-        let resultMessage = `${visible} settings shown.`;
-        if (query && (customized || draft)) resultMessage = `${visible} settings match the current search and filters.`;
-        else if (query) resultMessage = `${visible} settings match the current search.`;
-        else if (customized && draft) resultMessage = `${visible} settings match the current filters.`;
-        else if (customized) resultMessage = `${visible} customized ${visible === 1 ? "setting" : "settings"} shown.`;
-        else if (draft) resultMessage = `${visible} shared draft ${visible === 1 ? "change" : "changes"} shown.`;
-        if (searchStatus) {
-            searchStatus.textContent = emptyMessage || resultMessage;
-            searchStatus.classList?.toggle("settings-filter-empty", Boolean(emptyMessage));
-        }
-        return visible;
+        schedule(() => { if (row.open) ensureSettingVisible(row); });
     }
 
     function restoreOpenSettingRows(openSettingKeys) {
         const openKeys = new Set(openSettingKeys || []);
         const restoredRows = new Set();
         document.querySelectorAll(".setting-row").forEach((row) => {
-            if (!openKeys.has(row.dataset?.settingKey)) return;
+            if (!openKeys.has(row.dataset?.settingKey) || typeof row.open !== "boolean") return;
             restoredRows.add(row);
-            if (!row.open) {
-                restoredSettingRows.add(row);
-                row.open = true;
-            }
+            if (!row.open) { restoredSettingRows.add(row); row.open = true; }
             const category = row.closest?.(".setting-category, .dynamic-settings");
-            if (category) {
-                category.open = true;
-                category.setAttribute?.("open", "");
-            }
+            category?.setAttribute?.("open", "");
+            if (category) category.open = true;
         });
         return restoredRows;
     }
@@ -897,63 +1086,100 @@
         if (typeof lastOpenedSettingKey !== "string") return;
         const schedule = globalThis.requestAnimationFrame || ((callback) => callback());
         schedule(() => {
-            const row = [...(document.querySelectorAll(".setting-row") || [])]
-                .find((candidate) => restoredRows.has(candidate) && candidate.dataset?.settingKey === lastOpenedSettingKey);
-            if (!row?.open || row.hidden) return;
-            const category = row.closest?.(".setting-category, .dynamic-settings");
-            if (category?.hidden) return;
-            ensureSettingVisible(row, { behavior: "auto" });
+            const row = [...(document.querySelectorAll(".setting-row") || [])].find((candidate) => restoredRows.has(candidate) && candidate.dataset?.settingKey === lastOpenedSettingKey);
+            if (row?.open && !row.hidden && !row.closest?.(".setting-category, .dynamic-settings")?.hidden) ensureSettingVisible(row, { behavior: "auto" });
         });
+    }
+
+    const categories = [...document.querySelectorAll(".setting-category, .dynamic-settings")];
+    statusFilter = document.querySelector("#setting-status-filter");
+    const searchRegion = document.querySelector(".settings-search");
+    let preFilterDisclosure = null;
+
+    function persistFilterState() {
+        writeUiState({ search: search ? String(search.value ?? "") : "", status: statusFilter ? String(statusFilter.value || "all") : "all" });
+    }
+
+    function rowMatchesStatus(row, status) {
+        switch (status) {
+            case "customized": return row.dataset.liveState === "customized";
+            case "inherited": return row.dataset.presentationState === "inherited" || row.dataset.liveState === "inherited";
+            case "notset": return row.dataset.presentationState === "notset" || row.dataset.liveState === "notset";
+            case "draft": return row.dataset.draftChange === "true";
+            case "unsaved": return row.dataset.dirty === "true";
+            default: return true;
+        }
+    }
+
+    function applyFilters() {
+        const query = search?.value.trim().toLowerCase() || "";
+        const selectedStatus = statusFilter?.value || "all";
+        const filtering = Boolean(query) || selectedStatus !== "all";
+        if (filtering && preFilterDisclosure === null) preFilterDisclosure = new Map(categories.map((category) => [category, category.open]));
+        let visible = 0;
+        document.querySelectorAll(".setting-row").forEach((row) => {
+            const matches = (row.dataset.search || "").includes(query) && rowMatchesStatus(row, selectedStatus);
+            row.hidden = !matches;
+            if (matches) visible++;
+        });
+        categories.forEach((category) => {
+            const rows = [...(category.querySelectorAll?.(".setting-row") || [])];
+            const shown = rows.filter((row) => !row.hidden);
+            const count = category.querySelector?.("summary span");
+            if (count) count.textContent = `(${filtering ? shown.length : rows.length})`;
+            category.hidden = filtering && shown.length === 0;
+            if (filtering) category.open = shown.length > 0;
+        });
+        if (!filtering && preFilterDisclosure !== null) {
+            preFilterDisclosure.forEach((wasOpen, category) => { category.open = wasOpen; category.hidden = false; });
+            preFilterDisclosure = null;
+        }
+        if (searchStatus) {
+            const noun = visible === 1 ? "setting" : "settings";
+            const empty = visible === 0 && filtering;
+            searchStatus.textContent = empty
+                ? query ? "No settings match the current search and status filter." : "No settings match the current status filter."
+                : `${visible} ${noun} ${filtering ? "match the current search and status filter" : "shown"}.`;
+            searchStatus.classList?.toggle?.("settings-filter-empty", empty);
+        }
+        return visible;
     }
 
     function restoreUiState() {
         const state = readUiState();
         if (search && typeof state.search === "string") search.value = state.search;
-        if (customizedOnly && typeof state.customizedOnly === "boolean") customizedOnly.checked = state.customizedOnly;
-        if (draftOnly && typeof state.draftOnly === "boolean") draftOnly.checked = state.draftOnly;
+        if (statusFilter && typeof state.status === "string" && [...statusFilter.options].some((option) => option.value === state.status)) statusFilter.value = state.status;
+
+        const errorRows = [...document.querySelectorAll(".setting-validation-error")].map(error => error.closest(".setting-row"));
+        if (errorRows.length) {
+            if (search && errorRows.some(row => !row.dataset.search.includes(search.value.trim().toLowerCase()))) search.value = "";
+            if (statusFilter && errorRows.some(row => !rowMatchesStatus(row, statusFilter.value))) statusFilter.value = "all";
+            persistFilterState();
+        }
         applyFilters();
         const restoredRows = restoreOpenSettingRows(state.openSettingKeys);
-        restoreLastOpenedSetting(state.lastOpenedSettingKey, restoredRows);
-        return state;
+        const summary = document.querySelector("#settings-validation-summary");
+        if (errorRows.length) errorRows[0].querySelector(".setting-change").focus();
+        else if (summary) summary.focus();
+        else restoreLastOpenedSetting(state.lastOpenedSettingKey, restoredRows);
     }
 
     search?.addEventListener("input", () => { persistFilterState(); applyFilters(); });
-    customizedOnly?.addEventListener("change", () => { persistFilterState(); applyFilters(); });
-    draftOnly?.addEventListener("change", () => { persistFilterState(); applyFilters(); });
+    statusFilter?.addEventListener("change", () => { persistFilterState(); applyFilters(); });
     function reviewDraftChanges() {
-        if (!draftOnly) return;
-        draftOnly.checked = true;
+        if (!statusFilter) return;
+        statusFilter.value = "draft";
         persistFilterState();
         const visible = applyFilters();
-        searchRegion?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+        const behavior = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth";
+        searchRegion?.scrollIntoView?.({ behavior, block: "start" });
         const firstRow = visible ? document.querySelector('.setting-row[data-draft-change="true"]:not([hidden])') : null;
-        const firstSummary = firstRow?.querySelector("summary");
-        (firstSummary || draftOnly || search)?.focus?.();
+        (firstRow?.querySelector?.("summary") || statusFilter || search)?.focus?.();
     }
     document.querySelector("[data-review-draft]")?.addEventListener("click", reviewDraftChanges);
     restoreUiState();
 
-    document.querySelectorAll(".html-preview").forEach((frame) => {
-        const source = frame.previousElementSibling;
-        const render = () => {
-            frame.srcdoc = source.value;
-        };
-        source.addEventListener("input", render);
-        render();
-    });
-
-    let reviewSubmitter = null;
-    let submitting = false;
-    let pending = null;
-    const approvedForms = new WeakSet();
-    const unsavedDialog = document.querySelector("#unsaved-changes-dialog");
-    const liveDialog = document.querySelector("#live-preview-confirm");
-
-    const dirtyCount = () => form?.querySelectorAll('.setting-row[data-dirty="true"]')?.length || 0;
-    const hasCandidate = () => Boolean(form?.querySelector('.setting-row[data-candidate-operation]'));
-    function restoreContextControl(trigger) {
-        if (trigger?.dataset?.committedValue !== undefined) trigger.value = trigger.dataset.committedValue;
-    }
+    const dirtyCount = () => editor?.querySelectorAll?.('.setting-row[data-dirty="true"]')?.length || 0;
     function unsavedMessage(count) {
         return `You have ${count} ${count === 1 ? "change" : "changes"} that ${count === 1 ? "has" : "have"} not been saved.`;
     }
@@ -964,224 +1190,221 @@
         const explanation = unsavedDialog?.querySelector("[data-unsaved-explanation]");
         const confirm = unsavedDialog?.querySelector("[data-guard-discard]");
         if (title) title.textContent = explicit ? "Discard unsaved changes?" : "Unsaved changes";
-        if (message) message.textContent = explicit
-            ? "This will discard changes made in this browser."
-            : unsavedMessage(count);
+        if (message) message.textContent = explicit ? "This will discard changes made in this browser." : unsavedMessage(count);
         if (explanation) explanation.textContent = explicit
             ? "Changes already saved to the shared draft or live settings will not be affected."
             : "Continuing will revert changes made in this browser. Changes already saved to the shared draft or live settings will not be affected.";
-        if (confirm) confirm.textContent = explicit
-            ? `Discard ${count} browser ${count === 1 ? "change" : "changes"}`
-            : "Discard changes and continue";
-    }
-    function disableDirtyMutations() {
-        form?.querySelectorAll('.setting-row[data-dirty="true"] .change-index, .setting-row[data-dirty="true"] .change-key, .setting-row[data-dirty="true"] .operation, .setting-row[data-dirty="true"] .setting-value')
-            .forEach((control) => { control.disabled = true; });
-    }
-    function discardPendingChanges(settingsForm = form) {
-        const rows = browserWorkRows(settingsForm);
-        rows.forEach((row) => row._discardPendingChange?.());
-        updatePendingActions(settingsForm);
-        clearEditSessionStatus(settingsForm);
-    }
-    function needsLiveConfirmation(targetForm, submitter) {
-        if (targetForm.dataset.requiresLiveConfirm?.toLowerCase() === "true") {
-            return true;
-        }
-        if (!targetForm.matches?.("[data-preview-form]")) {
-            return false;
-        }
-        return submitter?.name === "AllowLiveSubmission"
-            && submitter.value === "true";
-    }
-    function finalSubmit(action) {
-        pending = null;
-        submitting = true;
-        action.prepare?.();
-        approvedForms.add(action.form);
-        action.form.requestSubmit(action.submitter);
-    }
-    function continuePipeline(action, skipDirty = false, skipLive = false) {
-        if (hasCandidate()) {
-            restoreContextControl(action.trigger);
-            blockActiveEdit(form, editStatus);
-            return "candidate";
-        }
-        if (hasImageUpload()) {
-            restoreContextControl(action.trigger);
-            blockActiveEdit(form, editStatus);
-            return "uploading";
-        }
-        const count = dirtyCount();
-        if (!skipDirty && count) {
-            pending = action;
-            setUnsavedDialogMode("guard", count);
-            unsavedDialog._trigger = action.trigger;
-            unsavedDialog.showModal();
-            unsavedDialog.querySelector("[data-dialog-cancel]").focus();
-            return "dirty";
-        }
-        if (!skipLive && needsLiveConfirmation(action.form, action.submitter)) {
-            pending = action;
-            liveDialog._trigger = action.trigger;
-            liveDialog.showModal();
-            liveDialog.querySelector("[data-confirm-live-preview]").focus();
-            return "live";
-        }
-        finalSubmit(action);
-        return "submitted";
-    }
-    function lifecycleSubmit(event) {
-        const targetForm = event.currentTarget;
-        if (approvedForms.has(targetForm)) { approvedForms.delete(targetForm); return; }
-        event.preventDefault();
-        continuePipeline({
-            form: targetForm,
-            submitter: event.submitter,
-            trigger: event.submitter,
-            prepare: targetForm === form ? disableDirtyMutations : undefined
-        });
+        if (confirm) confirm.textContent = explicit ? `Discard ${count} browser ${count === 1 ? "change" : "changes"}` : "Discard changes and continue";
     }
 
-    form?.addEventListener("submit", (event) => {
-        if (approvedForms.has(form)) { approvedForms.delete(form); return; }
-        const kind = event.submitter?.dataset.submitKind;
-        if (kind === "guarded") { lifecycleSubmit(event); return; }
-        reviewSubmitter = event.submitter;
-        if (blockActiveEdit(form, editStatus)) { event.preventDefault(); return; }
-        if (approved) { submitting = true; return; }
-        event.preventDefault();
-        const list = dialog.querySelector("ul");
-        if (!populateReviewList(form, list)) {
-            editStatus.textContent = "Choose a valid uploaded image before saving.";
-            editStatus.hidden = false;
-            editStatus.focus();
+    function discardPendingChanges(settingsForm = editor) {
+        const work = browserWorkRows(settingsForm);
+        // Also close untouched editors without counting them as changes.
+        const rows = new Set([
+            ...work,
+            ...(settingsForm?.querySelectorAll?.('.setting-row[data-editing="true"]') || [])
+        ]);
+        const failures = [];
+        rows.forEach((row) => {
+            try {
+                if (typeof row._discardPendingChange !== "function") throw new Error("This setting does not support browser discard.");
+                row._discardPendingChange({ updateActions: false });
+            } catch (error) {
+                failures.push({ row, error });
+            }
+        });
+        updatePendingActions(settingsForm);
+        syncBlockingStatus(settingsForm);
+        const remaining = browserWorkRows(settingsForm);
+        for (const { row } of failures) {
+            if (work.has(row)) remaining.add(row);
+        }
+        return { discardedCount: work.size - remaining.size, failures, remainingDirtyRows: [...remaining] };
+    }
+
+    function announceDiscardResult(result) {
+        if (!statusRegion) return;
+        const remaining = result.remainingDirtyRows;
+        let message = `Discarded ${result.discardedCount} browser ${result.discardedCount === 1 ? "change" : "changes"}.`;
+        if (remaining.length) {
+            const names = remaining.map((row) => row.dataset?.displayName || row.dataset?.settingKey || "setting");
+            const noun = remaining.length === 1 ? "change" : "changes";
+            message += ` ${remaining.length} browser ${noun} could not be discarded (${names.join(", ")}). Reload the page before continuing.`;
+        }
+        statusRegion.textContent = message;
+        statusRegion.hidden = false;
+        statusRegion.focus?.();
+    }
+
+    function needsLiveConfirmation(targetForm, submitter) {
+        if (targetForm?.dataset?.requiresLiveConfirm?.toLowerCase() === "true") return true;
+        return targetForm?.matches?.("[data-preview-form]") && submitter?.name === "AllowLiveSubmission" && submitter.value === "true";
+    }
+
+    // Only a dialog click resumes a submission. Native validation or cancellation
+    // can prevent the submit event, so the approval lasts only for this call.
+    function submitConfirmed(dialog) {
+        if (!dialog?.open) return;
+        const submitter = dialog._trigger;
+        const target = submitter?.form;
+        if (!target) return;
+        dialog.close();
+        confirmedSubmission = { target, submitter };
+        try {
+            target.requestSubmit(submitter);
+        } finally {
+            confirmedSubmission = null;
+        }
+    }
+
+    function showModal(owner, focusSelector) {
+        if (!owner?.showModal) return false;
+        owner.showModal();
+        owner.querySelector?.(focusSelector)?.focus?.();
+        return true;
+    }
+
+    function handleSubmit(event) {
+        const target = event.currentTarget;
+        const submitter = event.submitter;
+        const confirmed = confirmedSubmission?.target === target && confirmedSubmission.submitter === submitter;
+        if (!submitter || blockActiveEdit(editor, statusRegion)) {
+            event.preventDefault();
             return;
         }
-        if (!list.children.length) return;
-        const title = dialog.querySelector("#save-confirm-title");
-        const confirm = dialog.querySelector("#confirm-save");
-        if (title) title.textContent = event.submitter?.dataset.reviewTitle || "Review changes";
-        if (confirm) confirm.textContent = event.submitter?.dataset.confirmLabel || "Save changes";
-        dialog._trigger = event.submitter;
-        dialog.showModal();
-        dialog.querySelector("#confirm-save")?.focus();
-    });
-    document.querySelector("#confirm-save")?.addEventListener("click", () => {
-        approved = true;
-        dialog.close();
-        form.requestSubmit(reviewSubmitter);
-    });
-    document.querySelector("#cancel-save")?.addEventListener("click", () => cancelWorkflowDialog(dialog));
 
-    navigationGuard = (action, trigger) => {
-        if (hasCandidate()) {
-            restoreContextControl(trigger);
-            blockActiveEdit(form, editStatus);
-            return false;
+        if (target !== form || submitter?.dataset?.submitKind === "guarded") {
+            if (browserWorkRows().size) {
+                event.preventDefault();
+                navigationGuard(() => target.requestSubmit(submitter), submitter);
+            } else if (!confirmed && needsLiveConfirmation(target, submitter)) {
+                event.preventDefault();
+                livePreviewDialog._trigger = submitter;
+                showModal(livePreviewDialog, "[data-confirm-live-preview]");
+            }
+            return;
         }
-        if (hasImageUpload()) {
-            restoreContextControl(trigger);
-            blockActiveEdit(form, editStatus);
-            return false;
+
+        if (!dirtyCount()) {
+            event.preventDefault();
+            if (statusRegion) { statusRegion.textContent = "No settings have changed."; statusRegion.hidden = false; }
+            return;
         }
-        if (!dirtyCount()) { submitting = true; action(); return true; }
-        pending = { navigate: action, trigger };
-        unsavedDialog._trigger = trigger;
-        setUnsavedDialogMode("guard", dirtyCount());
-        unsavedDialog.showModal();
-        unsavedDialog.querySelector("[data-dialog-cancel]").focus();
-        return false;
-    };
-    document.querySelectorAll("form[data-guard-action]").forEach((guardedForm) => guardedForm.addEventListener("submit", lifecycleSubmit));
-    document.querySelectorAll(".settings-navigation a").forEach((link) => link.addEventListener("click", (event) => {
-        if (submitting) return;
+        if (submitter?.dataset?.submitKind === "draft" || confirmed) {
+            // Chromium can start native navigation after a timer has already fired.
+            if (event.isTrusted) saveEvent = event;
+            return;
+        }
+
         event.preventDefault();
-        navigationGuard(() => { location.href = link.href; }, link);
+        const table = reviewDialog?.querySelector(".review-table");
+        if (!table || !populateReviewTable(editor, table)) {
+            if (statusRegion) { statusRegion.textContent = "Choose a valid uploaded image before saving."; statusRegion.hidden = false; statusRegion.focus?.(); }
+            return;
+        }
+        setReviewDialogMode("save", table.querySelector("tbody").children.length, submitter);
+        showModal(reviewDialog, "#confirm-save");
+    }
+
+    // A hidden input reflects its value into HTML. Supply replacements only to the outgoing form data.
+    form?.addEventListener("formdata", ({ formData }) => {
+        editor.querySelectorAll('.setting-row[data-sensitive="true"][data-dirty="true"]').forEach((row) => {
+            const binding = controls(row, ".setting-value-binding");
+            if (formData.has(binding.name)) formData.set(binding.name, row._settingsProposedState().value);
+        });
+    });
+    form?.addEventListener("submit", handleSubmit);
+    document.querySelectorAll("form[data-guard-action]").forEach((guardedForm) => guardedForm.addEventListener("submit", handleSubmit));
+    document.querySelector("[data-review-pending]")?.addEventListener("click", reviewPendingChanges);
+    document.querySelector("#confirm-save")?.addEventListener("click", () => {
+        if (reviewDialog?.dataset.reviewMode === "save") submitConfirmed(reviewDialog);
+    });
+    document.querySelector("[data-confirm-live-preview]")?.addEventListener("click", () => submitConfirmed(livePreviewDialog));
+    document.querySelector("#cancel-save")?.addEventListener("click", () => cancelWorkflowDialog(reviewDialog));
+
+    function navigationGuard(action, trigger) {
+        if (hasImageUpload()) {
+            blockActiveEdit(editor, statusRegion);
+            return false;
+        }
+        const count = browserWorkRows().size;
+        if (!count) { action(); return true; }
+        pendingNavigation = action;
+        unsavedDialog._trigger = trigger;
+        setUnsavedDialogMode("guard", count);
+        showModal(unsavedDialog, '[data-dialog-cancel]');
+        return false;
+    }
+    document.querySelectorAll(".settings-navigation a").forEach((link) => link.addEventListener("click", (event) => {
+        event.preventDefault();
+        navigationGuard(() => { globalThis.location.href = link.href; }, link);
     }));
-    document.querySelectorAll("[data-open-dialog]").forEach((button) => button.addEventListener("click", () => {
-        navigationGuard(() => {
-            submitting = false;
-            const target = document.getElementById(button.dataset.openDialog);
-            target._trigger = button;
-            target.showModal();
-            target.querySelector("button:not([disabled])")?.focus();
-        }, button);
-    }));
+    document.querySelectorAll("[data-open-dialog]").forEach((button) => button.addEventListener("click", () => navigationGuard(() => {
+        const target = document.getElementById(button.dataset.openDialog);
+        if (!target) return;
+        target._trigger = button;
+        showModal(target, "button:not([disabled])");
+    }, button)));
+
     function cancelWorkflowDialog(owner) {
         if (!owner) return;
         if (owner.open) owner.close();
-        restoreContextControl(owner._trigger);
-        owner._trigger?.focus();
-        pending = null;
-        submitting = false;
-        if (owner === dialog) {
-            approved = false;
-            reviewSubmitter = null;
-        }
-        owner._resetApproval?.();
+        owner._trigger?.focus?.();
+        pendingNavigation = null;
     }
     function bindDialogCancellation(owner) {
         owner.addEventListener("cancel", (event) => {
             event.preventDefault();
-            cancelWorkflowDialog(owner);
+            if (owner === revertDialog) closeRevertDialog(false);
+            else if (owner === editCancelDialog) closeEditCancelDialog(false);
+            else cancelWorkflowDialog(owner);
         });
     }
     document.querySelectorAll("dialog").forEach(bindDialogCancellation);
-    document.querySelectorAll("[data-dialog-cancel]").forEach((button) => button.addEventListener("click", () => {
-        cancelWorkflowDialog(button.closest("dialog"));
-    }));
+    document.querySelectorAll("[data-dialog-cancel]").forEach((button) => button.addEventListener("click", () => cancelWorkflowDialog(button.closest("dialog"))));
+    document.querySelector("[data-edit-cancel-keep]")?.addEventListener("click", () => closeEditCancelDialog(false));
+    document.querySelector("[data-edit-cancel-discard]")?.addEventListener("click", () => closeEditCancelDialog(true));
+    document.querySelector("[data-revert-keep]")?.addEventListener("click", () => closeRevertDialog(false));
+    document.querySelector("[data-revert-affirm]")?.addEventListener("click", () => closeRevertDialog(true));
     document.querySelector("[data-guard-discard]")?.addEventListener("click", () => {
         unsavedDialog.close();
-        const action = pending;
-        discardPendingChanges();
-        if (action?.explicitDiscard) {
-            pending = null;
-            submitting = false;
-            const changeButton = action.focusTarget?.querySelector?.(".edit-setting");
-            if (changeButton) changeButton.focus();
-            else search?.focus?.();
-        } else if (action?.navigate) { submitting = true; action.navigate(); }
-        else if (action) continuePipeline(action, true);
-    });
-    document.querySelector("[data-confirm-live-preview]")?.addEventListener("click", () => {
-        liveDialog.close();
-        const action = pending;
-        if (action) continuePipeline(action, true, true);
+        const navigate = pendingNavigation;
+        pendingNavigation = null;
+        const result = discardPendingChanges(editor);
+        if (result.remainingDirtyRows.length || !navigate) {
+            announceDiscardResult(result);
+            return;
+        }
+        navigate();
     });
     document.querySelector("[data-discard-pending]")?.addEventListener("click", (event) => {
-        const uniqueRows = [...browserWorkRows()];
-        if (!uniqueRows.length) return;
-        pending = { explicitDiscard: true, focusTarget: uniqueRows[0] };
+        const count = browserWorkRows().size;
+        if (!count) return;
+        pendingNavigation = null;
         unsavedDialog._trigger = event.currentTarget;
-        setUnsavedDialogMode("explicit-discard", uniqueRows.length);
-        unsavedDialog.showModal();
-        unsavedDialog.querySelector("[data-dialog-cancel]").focus();
+        setUnsavedDialogMode("explicit-discard", count);
+        showModal(unsavedDialog, '[data-dialog-cancel]');
     });
     window.addEventListener?.("beforeunload", (event) => {
-        if (!submitting && (dirtyCount() || hasCandidate() || hasImageUpload())) { event.preventDefault(); event.returnValue = ""; }
+        // Consume the exemption even if the response leaves this document open (e.g. 204).
+        const saving = saveEvent && !saveEvent.defaultPrevented;
+        saveEvent = null;
+        if (!saving && (browserWorkRows().size || hasImageUpload())) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
     });
 
     async function copyPreviewUrl(clipboard, value, status) {
-        try {
-            await clipboard.writeText(value);
-            status.textContent = "Preview URL copied.";
-            return true;
-        } catch {
-            status.textContent = "Copy failed. Select the URL and copy it manually.";
-            return false;
-        }
+        try { await clipboard.writeText(value); status.textContent = "Preview URL copied."; return true; }
+        catch { status.textContent = "Copy failed. Select the URL and copy it manually."; return false; }
     }
-    globalThis.SettingsWorkflow = {
-        continuePipeline, lifecycleSubmit, needsLiveConfirmation, disableDirtyMutations, discardPendingChanges, clearEditSessionStatus, hasImageUpload,
-        restoreContextControl, applyFilters, reviewDraftChanges, copyPreviewUrl, unsavedMessage, setUnsavedDialogMode, cancelWorkflowDialog, bindDialogCancellation,
-        readUiState, writeUiState, captureOpenSettingKeys, restoreUiState, ensureSettingVisible,
-        workflowState: () => ({ pending, submitting, approved }),
-        setWorkflowState: (state) => { pending = state.pending; submitting = state.submitting; approved = state.approved; }
+
+    globalThis.SettingsEditor = {
+        initializeStandardRow, initializeImageRow, discardPendingChanges, populateReviewTable, compactSourcePreview, sanitizeHtmlPreview
     };
 
     const copyButton = document.querySelector("[data-copy-preview-url]");
-    copyButton?.addEventListener("click", () => copyPreviewUrl(
-        navigator.clipboard, document.querySelector("#preview-url").value, document.querySelector("[data-copy-status]")));
+    copyButton?.addEventListener("click", () => copyPreviewUrl(globalThis.navigator?.clipboard, document.querySelector("#preview-url")?.value, document.querySelector("[data-copy-status]")));
     document.querySelector("#preview-url")?.addEventListener("focus", (event) => event.currentTarget.select());
 })();

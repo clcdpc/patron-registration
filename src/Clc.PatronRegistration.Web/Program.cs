@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.DataAnnotations;
-using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Identity.Web;
 using Clc.PatronRegistration.Administration;
@@ -83,7 +82,6 @@ namespace Clc.PatronRegistration.Web
             builder.Services.AddHostedService<RegistrationFormAssetCleanupWorker>();
 
             builder.Services
-                .AddSingleton<IActionContextAccessor, ActionContextAccessor>()
                 .AddSingleton<IHttpContextAccessor, HttpContextAccessor>()
                 .AddScoped<ISettingProvider>(s => s.GetRequiredService<IRequestSettingProviderResolver>()
                     .Resolve(s.GetRequiredService<IHttpContextAccessor>().HttpContext!));

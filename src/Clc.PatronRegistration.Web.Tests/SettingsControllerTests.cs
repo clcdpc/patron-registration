@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Mvc.ViewFeatures.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Mvc.Filters;
 using System.Reflection;
 using Microsoft.Extensions.Options;
@@ -564,33 +566,101 @@ public class SettingsControllerTests
         Assert.IsNull(branding.Current);
     }
 
-    [TestMethod]
-    public void DirectAndDraftSave_RejectTheSameMarkupLabel()
+    [DataTestMethod]
+    [DataRow("label.NameFirst", "<img src=x onerror=alert(1)>")]
+    [DataRow("welcome_email_from_address", "staff..test@example.test")]
+    [DataRow("alert.NameFirst", null)]
+    public void DirectAndDraftSave_IdentifyRejectedSettingOnRedirectWithoutSaving(string key, string invalid)
     {
-        const string maliciousLabel = "<img src=x onerror=alert(1)>";
+        invalid ??= new string('x', 100_001);
         var repository = new Mock<ISettingsAdministrationRepository>();
-        repository.Setup(service => service.GetDraft(24)).Returns(NonSensitiveDraft());
         var controller = CreateController(repository, LibraryAuthorization());
         var direct = new SaveSettingsRequest
         {
             OrganizationId = 3,
-            Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = maliciousLabel }]
+            Changes = [new SettingMutationInput { Key = key, Value = invalid }]
         };
         var draft = new SaveToSharedDraftRequest
         {
             OrganizationId = 3,
-            Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = maliciousLabel }]
+            Changes = [new SettingMutationInput { Key = key, Value = invalid }]
         };
 
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.DirectSave(direct));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(RedirectedErrors(controller)[key]));
+        Assert.IsNull(controller.TempData["SettingsError"]);
+
         controller.ModelState.Clear();
+        controller.TempData.Clear();
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.SaveToSharedDraft(draft));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(RedirectedErrors(controller)[key]));
+        Assert.IsNull(controller.TempData["SettingsError"]);
+
         repository.Verify(service => service.DirectSave(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
             It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
         repository.Verify(service => service.SaveToSharedDraft(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<long?>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
             It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
+    }
+
+    [DataTestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void InvalidSaves_RedirectOnlyAuthorizedRowErrorsAndKeepGeneralFailuresSeparate(bool draft, bool includeGeneralErrors)
+    {
+        var repository = new Mock<ISettingsAdministrationRepository>();
+        repository.Setup(service => service.GetFormCodes(2, 1)).Returns([]);
+        repository.Setup(service => service.GetLegacyFormCodes()).Returns([]);
+        var controller = CreateController(repository, LibraryAuthorization());
+        var marker = Guid.NewGuid().ToString("N");
+        List<SettingMutationInput> changes =
+        [
+            new() { Key = "registration_text", Value = "Valid" },
+            new() { Key = "LABEL.NAMEFIRST", Value = "<invalid>" },
+            new() { Key = "welcome_email_from_address", Value = "staff..test@example.test" }
+        ];
+        if (includeGeneralErrors)
+        {
+            controller.ModelState.AddModelError("ExpectedVersion", $"Invalid submitted field {marker}");
+            changes.Add(new() { Key = "postmark_api_key", Value = marker });
+            changes.Add(new() { Key = "ALERT.NAMEFIRST", Operation = marker, Value = marker });
+            changes.Add(new() { Key = $"alert.{marker}", Value = marker });
+        }
+
+        var result = draft
+            ? controller.SaveToSharedDraft(new SaveToSharedDraftRequest { OrganizationId = 3, ExpectedDraftId = 7, ExpectedDraftRevision = 3, Changes = changes })
+            : controller.DirectSave(new SaveSettingsRequest { OrganizationId = 3, Changes = changes });
+
+        Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        Assert.IsFalse(repository.Invocations.Any(call => call.Method.Name is "DirectSave" or "SaveToSharedDraft"));
+        var summary = controller.TempData["SettingsError"] as string;
+        Assert.AreEqual(includeGeneralErrors ? "One or more submitted fields were invalid. One or more submitted settings are unrecognized or inaccessible." : null, summary);
+
+        using var services = new ServiceCollection().AddControllersWithViews().Services.BuildServiceProvider();
+        var serializer = services.GetRequiredService<TempDataSerializer>();
+        var data = serializer.Serialize(controller.TempData.ToDictionary(entry => entry.Key, entry => entry.Value!));
+        Assert.IsFalse(Encoding.UTF8.GetString(data).Contains(marker));
+        Assert.IsFalse(Encoding.UTF8.GetString(data).Contains("postmark_api_key"));
+        var redirected = CreateController(repository, LibraryAuthorization());
+        foreach (var (key, value) in serializer.Deserialize(data))
+        {
+            redirected.TempData[key] = value;
+        }
+        var expectedCount = includeGeneralErrors ? 3 : 2;
+        Assert.AreEqual(expectedCount, RedirectedErrors(redirected).Count);
+        var model = (SettingsIndexViewModel)((ViewResult)redirected.Index(3)).Model!;
+        var errors = model.Settings.Where(row => row.ValidationError is not null)
+            .ToDictionary(row => row.Definition.Key, row => row.ValidationError);
+        Assert.AreEqual(expectedCount, errors.Count);
+        if (includeGeneralErrors)
+        {
+            Assert.AreEqual("Invalid operation.", errors["alert.NameFirst"]);
+        }
+        Assert.AreEqual("Enter a valid email address.", errors["welcome_email_from_address"]);
+        Assert.AreEqual("Labels must be single-line plain text without markup or control characters.", errors["label.NameFirst"]);
     }
 
     [TestMethod]
@@ -624,7 +694,7 @@ public class SettingsControllerTests
     [TestMethod]
     public void LibraryAdministrator_DirectAndDraftSavesSanitizeHtmlExecutionSettingsBeforePersistence()
     {
-        const string malicious = "<p><strong>Keep this formatting</strong></p><script>alert(1)</script>" +
+        const string malicious = "<p><strong>Keep this formatting</strong></p>\r\n<p>Second line</p><script>alert(1)</script>" +
             "<img src=\"https://example.test/logo.png\" onerror=\"alert(2)\"><a href=\"javascript:alert(3)\">bad</a>";
         IReadOnlyList<SettingMutation>? directChanges = null;
         IReadOnlyList<SettingMutation>? draftChanges = null;
@@ -661,7 +731,7 @@ public class SettingsControllerTests
         foreach (var changes in new[] { directChanges!, draftChanges! })
         {
             var value = changes.Single().Value!;
-            StringAssert.Contains(value, "<strong>Keep this formatting</strong>");
+            StringAssert.Contains(value.ReplaceLineEndings("\n"), "<p><strong>Keep this formatting</strong></p>\n<p>Second line</p>");
             Assert.IsFalse(value.Contains("<script", StringComparison.OrdinalIgnoreCase));
             Assert.IsFalse(value.Contains("onerror", StringComparison.OrdinalIgnoreCase));
             Assert.IsFalse(value.Contains("javascript:", StringComparison.OrdinalIgnoreCase));
@@ -812,7 +882,7 @@ public class SettingsControllerTests
     }
 
     [TestMethod]
-    public void DirectSave_RepositoryFailureStillReturnsConflictWithoutRefreshingCache()
+    public void DirectSave_ConcurrencyRedirectsWithRefreshMessageWithoutRefreshingCache()
     {
         var repository = new Mock<ISettingsAdministrationRepository>();
         repository.Setup(service => service.DirectSave(
@@ -829,7 +899,63 @@ public class SettingsControllerTests
             Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = "First name" }]
         });
 
-        Assert.IsInstanceOfType<ConflictObjectResult>(result);
+        Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        Assert.AreEqual(nameof(SettingsController.Index), ((RedirectToActionResult)result).ActionName);
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "Reloaded values are shown below");
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "Review them before trying again");
+        invalidator.Verify(service => service.LiveSettingsChanged(It.IsAny<string?>()), Times.Never);
+    }
+
+    [TestMethod]
+    public void DirectSave_DeadlockRedirectsWithRefreshMessageWithoutRefreshingCache()
+    {
+        var repository = new Mock<ISettingsAdministrationRepository>();
+        repository.Setup(service => service.DirectSave(
+                It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
+                It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()))
+            .Throws(SqlExceptionWithNumber(1205));
+        var invalidator = new Mock<ISettingsCacheInvalidator>(MockBehavior.Strict);
+        var controller = CreateController(repository, LibraryAuthorization(), suppliedCacheInvalidator: invalidator.Object);
+
+        var result = controller.DirectSave(new SaveSettingsRequest
+        {
+            OrganizationId = 3,
+            ExpectedVersion = 1,
+            Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = "First name" }]
+        });
+
+        Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        Assert.AreEqual(nameof(SettingsController.Index), ((RedirectToActionResult)result).ActionName);
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "Reloaded values are shown below");
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "Review them before trying again");
+        invalidator.Verify(service => service.LiveSettingsChanged(It.IsAny<string?>()), Times.Never);
+    }
+
+    [TestMethod]
+    public void DirectSave_RepositoryValidationFailureRedirectsAndAuditsWithoutRefreshingCache()
+    {
+        var repository = new Mock<ISettingsAdministrationRepository>();
+        repository.Setup(service => service.DirectSave(
+                It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
+                It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()))
+            .Throws(new InvalidOperationException("First name is invalid."));
+        var invalidator = new Mock<ISettingsCacheInvalidator>(MockBehavior.Strict);
+        var controller = CreateController(repository, LibraryAuthorization(), suppliedCacheInvalidator: invalidator.Object);
+
+        var result = controller.DirectSave(new SaveSettingsRequest
+        {
+            OrganizationId = 3,
+            ExpectedVersion = 1,
+            Changes = [new SettingMutationInput { Key = "label.NameFirst", Value = "First name" }]
+        });
+
+        Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        Assert.AreEqual(nameof(SettingsController.Index), ((RedirectToActionResult)result).ActionName);
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "First name is invalid.");
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "Reloaded values are shown below");
+        StringAssert.Contains(controller.TempData["SettingsError"]?.ToString(), "Review them before trying again");
+        repository.Verify(service => service.WriteAudit("ValidationFailed", false, It.IsAny<AuditContext>(),
+            "First name is invalid.", null, null, null), Times.Once);
         invalidator.Verify(service => service.LiveSettingsChanged(It.IsAny<string?>()), Times.Never);
     }
 
@@ -850,6 +976,7 @@ public class SettingsControllerTests
         });
 
         Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        StringAssert.Contains(RedirectedErrors(controller)["header_image_asset_id"], "uploaded image is missing");
         repository.Verify(service => service.DirectSave(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<IReadOnlyList<SettingMutation>>(),
             It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
@@ -894,6 +1021,7 @@ public class SettingsControllerTests
         });
 
         Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        StringAssert.Contains(RedirectedErrors(controller)["header_image_asset_id"], "uploaded image is missing");
         repository.Verify(service => service.SaveToSharedDraft(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<long?>(),
             It.IsAny<IReadOnlyList<SettingMutation>>(), It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(),
@@ -1286,6 +1414,30 @@ public class SettingsControllerTests
         Assert.IsNull(row.EffectiveAsset);
         repository.Verify(service => service.DirectSave(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<long>(),
             It.IsAny<IReadOnlyList<SettingMutation>>(), It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(), It.IsAny<AuditContext>()), Times.Never);
+    }
+
+    [TestMethod]
+    public void Index_InheritedRowsExposeEffectiveValueAsTheInheritanceChoice()
+    {
+        var repository = new Mock<ISettingsAdministrationRepository>();
+        repository.Setup(service => service.GetVersion(3, string.Empty)).Returns(4);
+        repository.Setup(service => service.GetFormCodes(It.IsAny<int>(), It.IsAny<int>())).Returns([]);
+        repository.Setup(service => service.GetLegacyFormCodes()).Returns([]);
+        var cache = new TestCache
+        {
+            SettingsCache =
+            [
+                new() { OrganizationID = 1, FormCode = string.Empty, Setting = "registration_text", Value = "System text" }
+            ]
+        };
+
+        var result = (ViewResult)CreateController(repository, LibraryAuthorization(), cache).Index(3);
+        var row = ((SettingsIndexViewModel)result.Model!).Settings.Single(setting => setting.Definition.Key == "registration_text");
+
+        Assert.IsFalse(row.Resolution.OwnsOverride);
+        Assert.IsTrue(row.HasInheritedValue);
+        Assert.AreEqual("System text", row.InheritedValue);
+        Assert.AreEqual("System defaults", row.InheritedSourceDescription);
     }
 
     [TestMethod]
@@ -1898,6 +2050,29 @@ public class SettingsControllerTests
         Assert.IsInstanceOfType<RedirectToActionResult>(controller.DiscardDraft(draft.DraftId, 3, expectedDraftRevision: draft.Revision));
     }
 
+    [DataTestMethod]
+    [DataRow("label.NameFirst", "Draft first name")]
+    [DataRow("require.PhoneVoice1", "true")]
+    public void RemoveDraftChange_BatchSettingUsesGuardedRevision(string settingKey, string draftValue)
+    {
+        var repository = new Mock<ISettingsAdministrationRepository>();
+        var draft = new SettingDraft(25, 3, string.Empty, 7, DraftStatus.Active,
+            [new SettingMutation(settingKey, DraftOperation.Upsert, draftValue)]);
+        repository.Setup(service => service.GetDraft(draft.DraftId)).Returns(draft);
+        var controller = CreateController(repository, LibraryAuthorization());
+
+        var result = controller.RemoveDraftChange(draft.DraftId, 3, string.Empty, settingKey, draft.Revision);
+
+        Assert.IsInstanceOfType<RedirectToActionResult>(result);
+        repository.Verify(service => service.RemoveDraftChange(
+            draft.DraftId,
+            settingKey,
+            It.IsAny<IReadOnlyDictionary<string, SettingDefinition>>(),
+            false,
+            It.IsAny<AuditContext>(),
+            draft.Revision), Times.Once);
+    }
+
     [TestMethod]
     public void RemoveDraftChange_ConcurrencyRedirectsWithContext()
     {
@@ -2208,6 +2383,9 @@ public class SettingsControllerTests
 
     private static PreviewLinkRecord PreviewLink(SettingDraft draft) =>
         new(12, draft.DraftId, new byte[32], false, null, null, draft.OrganizationId, draft.FormCode, "Active", 3);
+
+    private static IReadOnlyDictionary<string, string> RedirectedErrors(SettingsController controller) =>
+        (IReadOnlyDictionary<string, string>)controller.TempData["SettingErrors"]!;
 
     private static Mock<ISettingsAuthorizationService> LibraryAuthorization()
     {

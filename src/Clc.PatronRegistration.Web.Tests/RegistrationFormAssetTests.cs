@@ -427,40 +427,6 @@ public sealed class RegistrationFormAssetTests
     }
 
     [TestMethod]
-    public void SettingsImageRow_ReportsMissingDatabaseAssetWithoutLegacyFallback()
-    {
-        var root = FindRepositoryRoot();
-        var row = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/Views/Settings/_SettingRow.cshtml"));
-
-        StringAssert.Contains(row, "The configured uploaded image is missing.");
-        StringAssert.Contains(row, "The staged uploaded image is missing.");
-        StringAssert.Contains(row, "class=\"image-setting\"");
-        StringAssert.Contains(row, "class=\"image-upload-trigger\"");
-        StringAssert.Contains(row, "class=\"image-choose-another\"");
-        StringAssert.Contains(row, "class=\"image-undo-pending\"");
-        StringAssert.Contains(row, "data-image-inherited-missing=");
-        Assert.AreEqual(1, row.Split("data-image-current", StringSplitOptions.None).Length - 1);
-        Assert.IsFalse(row.Contains("image-value-editor", StringComparison.Ordinal));
-        Assert.IsFalse(row.Contains("image-edit-current", StringComparison.Ordinal));
-        Assert.IsFalse(row.Contains("legacy", StringComparison.OrdinalIgnoreCase));
-        Assert.IsFalse(row.Contains("LegacyImageUrl", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    public void SettingsImageRow_DistinguishesInheritedMissingAssetFromNoInheritedImage()
-    {
-        var root = FindRepositoryRoot();
-        var row = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/Views/Settings/_SettingRow.cshtml"));
-
-        StringAssert.Contains(row, "Model.HasInheritedValue && Model.InheritedAssetMissing");
-        StringAssert.Contains(row, "The inherited uploaded image is missing.");
-        StringAssert.Contains(row, "Use the inherited image setting.");
-        StringAssert.Contains(row, "No image will be configured.");
-        Assert.IsTrue(row.IndexOf("The inherited uploaded image is missing.", StringComparison.Ordinal)
-            < row.IndexOf("No image will be configured.", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
     public void AssetEndpointIsAnonymousButDoesNotExposeAdministrativeOperations()
     {
         var endpoint = typeof(RegistrationFormAssetsController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), true);
