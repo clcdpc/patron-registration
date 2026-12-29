@@ -826,6 +826,44 @@ test('context guard allows an untouched editor and prompts for a modified buffer
     await expect(row.locator('[data-editor-surface]')).toBeVisible();
 });
 
+test('descriptive statuses fit their rows without covering values or clipping text', async ({ page }) => {
+    const inherited = rowFor(page, 'drivers_license_button_text');
+    const draft = rowFor(page, 'shared_draft_remove_override');
+    const batch = rowFor(page, 'require.EmailAddress');
+    const description = 'Inherited from West District Public Library — CommunityRegistrationForSchoolsAndFamilies form';
+    await inherited.locator('.setting-status > span, .setting-scope-status').evaluateAll((nodes, text) => {
+        for (const node of nodes) node.textContent = text;
+    }, description);
+    await expect(inherited.locator('.setting-status, .setting-scope-status')).toHaveText([description, description]);
+    await expect(batch.locator('.setting-scope-status')).toContainText('Shared draft');
+    for (const width of [1280, 760, 640, 360, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const row of [inherited, draft, batch]) {
+            const problems = await row.evaluate(row => {
+                const issues: string[] = [];
+                const value = row.querySelector('.summary-value')?.getBoundingClientRect();
+                const outside = (rect: DOMRect, bounds: DOMRect) =>
+                    rect.left < bounds.left - 1 || rect.right > bounds.right + 1 || rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
+                for (const status of row.querySelectorAll('.setting-status, .setting-scope-status')) {
+                    const box = status.getBoundingClientRect();
+                    if (box.left < 0 || box.right > document.documentElement.clientWidth) issues.push('outside viewport');
+                    if (value && box.left < value.right && box.right > value.left && box.top < value.bottom && box.bottom > value.top) issues.push('value overlap');
+                    const range = document.createRange();
+                    range.selectNodeContents(status.firstElementChild || status);
+                    const lines = [...range.getClientRects()];
+                    if (!lines.length || lines.some(line => outside(line, box))) issues.push('text overflow');
+                    for (let parent = status.parentElement; parent; parent = parent.parentElement) {
+                        if (getComputedStyle(parent).overflowX === 'visible') continue;
+                        if (outside(box, parent.getBoundingClientRect())) issues.push('clipped by ' + parent.className);
+                    }
+                }
+                return issues;
+            });
+            expect.soft(problems, width + 'px ' + row).toEqual([]);
+        }
+    }
+});
+
 test('narrow settings layouts keep the single surface inside the viewport', async ({ page }) => {
     for (const width of [720, 420, 320]) {
         await page.setViewportSize({ width, height: 900 });
