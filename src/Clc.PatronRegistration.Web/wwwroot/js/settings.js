@@ -247,8 +247,7 @@
         row._settingsEditorState = {
             mode: baseline.mode,
             value: baseline.mode === "customize" ? baseline.value : sourceValue(row, row.dataset.inheritedValue),
-            editing: false,
-            editModified: false
+            editing: false
         };
         return row._settingsEditorState;
     }
@@ -384,7 +383,6 @@
         const reveal = controls(row, ".reveal-secret");
         if (reveal) reveal.disabled = !enabled;
         row.dataset.editing = state.editing ? "true" : "false";
-        row.dataset.editModified = state.editModified ? "true" : "false";
     }
 
     function displayValue(row, value, hasValue = true) {
@@ -658,7 +656,6 @@
         const summary = controls(row, ".summary-value");
         const status = controls(row, ".setting-status > span") || controls(row, ".setting-status");
         const scopeStatus = controls(row, ".setting-scope-status");
-        const initialValues = valueControls(row);
         row._settingsCleanPresentation = { summary: summary?.textContent || "", title: summary?.getAttribute?.("title"), status: status?.textContent || "" };
         row._settingsScopeCleanStatus = scopeStatus?.textContent || row._settingsCleanPresentation.status;
         ensureEditorState(row);
@@ -672,19 +669,13 @@
         // whitespace. Compare with what the browser actually accepted on Change.
         let initialEditorValue;
 
-        function updateEditBuffer() {
-            const state = ensureEditorState(row);
-            if (!state.editing) return;
-            // Incomplete numeric input can report an empty value until it parses.
-            state.editModified = initialValues.some(control => control.validity?.badInput) || editorValue(row) !== initialEditorValue;
-            updateEditorAvailability(row, state);
-        }
+        // An incomplete native date or number may be empty without firing an input event.
+        row._hasTemporaryChanges = () => valueControls(row).some(control => control.validity?.badInput) || editorValue(row) !== initialEditorValue;
 
         function beginEdit() {
             const state = ensureEditorState(row);
             if (state.editing) return;
             state.editing = true;
-            state.editModified = false;
             if (row.dataset?.sensitive === "true") {
                 setEditorValue(row, "");
                 resetSensitiveEditor(row);
@@ -705,7 +696,6 @@
             const state = ensureEditorState(row);
             if (!state.editing) return;
             state.editing = false;
-            state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             else setEditorValue(row, state.value);
             updateStandardRow(row, settingsForm);
@@ -723,7 +713,6 @@
             state.mode = "customize";
             if (value !== initialEditorValue) state.value = normalizeValue(row, value);
             state.editing = false;
-            state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             else setEditorValue(row, state.value);
             updateStandardRow(row, settingsForm);
@@ -739,17 +728,12 @@
             state.mode = "inherit";
             state.value = row.dataset?.sensitive === "true" ? "" : sourceValue(row, row.dataset.inheritedValue);
             state.editing = false;
-            state.editModified = false;
             setEditorValue(row, state.value);
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             updateStandardRow(row, settingsForm);
         };
         revert?.addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
 
-        initialValues.forEach((value) => {
-            value.addEventListener("input", updateEditBuffer);
-            value.addEventListener("change", updateEditBuffer);
-        });
         const reveal = controls(row, ".reveal-secret");
         reveal?.addEventListener("click", () => {
             const value = valueControls(row)[0];
@@ -776,13 +760,10 @@
             remove.className = "ip-prefix-remove";
             remove.textContent = "Remove";
             wrapper.append(input, remove);
-            input.addEventListener("input", updateEditBuffer);
-            input.addEventListener("change", updateEditBuffer);
             remove.addEventListener("click", () => {
                 if (remove.disabled) return;
                 const next = controls(wrapper.nextElementSibling, ".ip-prefix-input") || controls(wrapper.previousElementSibling, ".ip-prefix-input") || addPrefix;
                 wrapper.remove();
-                updateEditBuffer();
                 next.focus();
             });
             return wrapper;
@@ -793,7 +774,6 @@
             const wrapper = createPrefixRow();
             prefixEditor?.insertBefore(wrapper, addPrefix);
             wrapper.children?.[0]?.focus?.();
-            updateEditBuffer();
         });
 
         row._discardPendingChange = (options = {}) => {
@@ -802,7 +782,6 @@
             state.mode = baseline.mode;
             state.value = baseline.mode === "customize" ? baseline.value : sourceValue(row, row.dataset.inheritedValue);
             state.editing = false;
-            state.editModified = false;
             if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
             else setEditorValue(row, state.value);
             updateStandardRow(row, settingsForm, options);
@@ -845,6 +824,7 @@
         }
 
         row._settingsProposedState = () => applied;
+        row._hasTemporaryChanges = () => Boolean(upload || staged || uploadError);
 
         function renderImageIdle() {
             const card = controls(idleSurface, "[data-idle-image-card]");
@@ -894,7 +874,6 @@
             const dirty = !sameState(row, state, baseline);
             row.dataset.dirty = dirty.toString();
             row.dataset.editing = editing ? "true" : "false";
-            row.dataset.editModified = upload || staged || uploadError ? "true" : "false";
             if (upload) row.dataset.imageUploading = "true";
             else delete row.dataset.imageUploading;
             if (idleSurface) idleSurface.hidden = editing;
@@ -1027,10 +1006,11 @@
     }
 
     function browserWorkRows(settingsForm = editor) {
-        return new Set([
-            ...(settingsForm?.querySelectorAll?.('.setting-row[data-dirty="true"]') || []),
-            ...(settingsForm?.querySelectorAll?.('.setting-row[data-edit-modified="true"]') || [])
-        ]);
+        const work = new Set(controlsAll(settingsForm, '.setting-row[data-dirty="true"]'));
+        for (const row of controlsAll(settingsForm, '.setting-row[data-editing="true"]')) {
+            if (row._hasTemporaryChanges()) work.add(row);
+        }
+        return work;
     }
 
     function blockActiveEdit(settingsForm, status = statusRegion) {

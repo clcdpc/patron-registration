@@ -171,7 +171,6 @@ function makeForm(rows = []) {
         },
         querySelectorAll(selector) {
             if (selector === '.setting-row[data-dirty="true"]') return rows.filter((row) => row.dataset.dirty === "true");
-            if (selector === '.setting-row[data-edit-modified="true"]') return rows.filter((row) => row.dataset.editModified === "true");
             if (selector === '.setting-row[data-editing="true"]') return rows.filter((row) => row.dataset.editing === "true");
             if (selector.includes('data-image-uploading="true"')) return rows.filter((row) => row.dataset.imageUploading === "true");
             return [];
@@ -628,7 +627,7 @@ test("navigation guard allows an untouched editor and blocks a modified buffer",
     navigation.organizationScope.emit("change");
     assert.equal(navigation.submitCount, 1);
     assert.equal(navigation.unsavedDialog.open, false);
-    setting.visible.value = "modified"; setting.visible.emit("input");
+    setting.visible.value = "modified";
     navigation.organizationScope.emit("change");
     assert.equal(navigation.submitCount, 1);
     assert.equal(navigation.unsavedDialog.open, true);
@@ -831,23 +830,41 @@ test("late image responses cannot resurrect a discarded change", async () => {
     assert.equal(image.row.dataset.dirty, "false"); assert.equal(image.row.dataset.imageUploading, undefined); assert.equal(image.binding.value, "");
 });
 
-test("discard attempts every dirty row and leaves unresolved work visible", () => {
-    const api = loadSettings(); const first = makeRow({ key: "failed-setting", baselineValue: "first", value: "first", inherited: true }); const second = makeRow({ key: "later-setting", baselineValue: "second", value: "second", inherited: true }); const form = makeForm([first.row, second.row]);
-    api.SettingsEditor.initializeStandardRow(first.row, form); api.SettingsEditor.initializeStandardRow(second.row, form); first.change.click(); first.visible.value = "changed"; first.visible.emit("input"); second.change.click(); second.visible.value = "changed"; second.visible.emit("input");
-    first.row._discardPendingChange = () => { throw new Error("restoration failed"); }; let laterAttempted = false; const secondOriginal = second.row._discardPendingChange; second.row._discardPendingChange = (options) => { laterAttempted = true; secondOriginal(options); };
+test("discard keeps a failed temporary edit guarded and ignores a control cleared without a final event", () => {
+    const api = loadSettings();
+    const first = makeRow({ key: "failed-setting" });
+    const second = makeRow({ key: "later-setting" });
+    const form = makeForm([first.row, second.row]);
+    for (const setting of [first, second]) {
+        api.SettingsEditor.initializeStandardRow(setting.row, form);
+        setting.change.click();
+        setting.visible.value = "changed";
+        setting.visible.emit("input");
+    }
+    const restore = first.row._discardPendingChange;
+    first.row._discardPendingChange = () => { throw new Error("restoration failed"); };
     const result = api.SettingsEditor.discardPendingChanges(form);
-    assert.equal(laterAttempted, true);
     assert.equal(result.discardedCount, 1);
     assert.equal(result.failures.length, 1);
     assert.equal(result.remainingDirtyRows.length, 1);
-    assert.equal(first.row.dataset.dirty, "false");
-    assert.equal(first.row.dataset.editModified, "true");
-    assert.equal(second.row.dataset.dirty, "false");
-    assert.equal(second.row.dataset.editModified, "false");
+    assert.equal(result.remainingDirtyRows[0], first.row);
+    assert.equal(first.visible.value, "changed");
+    assert.equal(first.editorSurface.hidden, false);
+    assert.equal(second.visible.value, "original");
+    assert.equal(second.editorSurface.hidden, true);
+
+    first.row._discardPendingChange = restore;
+    second.change.click();
+    second.visible.value = "changed";
+    second.visible.emit("input");
+    second.visible.value = "original";
+    const retry = api.SettingsEditor.discardPendingChanges(form);
+    assert.equal(retry.discardedCount, 1);
+    assert.equal(retry.remainingDirtyRows.length, 0);
+    assert.equal(first.visible.value, "original");
 });
 
 test("production markup and CSS use one surface and the reusable revert dialog", () => {
-    assert.doesNotMatch(settingsScript, /ensureEditAction/);
     assert.doesNotMatch(settingRowMarkup, /setting-comparison|setting-baseline|setting-effective|setting-scope-panel|setting-draft-value/);
     assert.doesNotMatch(batchRowMarkup, /setting-comparison|setting-baseline|setting-effective|setting-scope-panel|setting-draft-value/);
     assert.match(settingRowMarkup, /data-idle-surface/); assert.match(settingRowMarkup, /data-editor-surface/); assert.match(settingRowMarkup, /class="setting-revert"/); assert.match(settingRowMarkup, /class="setting-apply"/); assert.match(settingRowMarkup, /class="setting-cancel"/);

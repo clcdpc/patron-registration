@@ -531,7 +531,7 @@ for (const partialFailure of [false, true]) {
         }
         await expect(label.locator('[data-idle-text]')).toHaveText('First name');
         await expect(label.locator('.setting-scope-status')).toHaveText('Shared draft');
-        await expect(page.locator('.setting-row[data-editing=true], .setting-row[data-dirty=true], .setting-row[data-edit-modified=true]')).toHaveCount(0);
+        await expect(page.locator('.setting-row[data-editing=true], .setting-row[data-dirty=true]')).toHaveCount(0);
         await expect(page.locator('.setting-value-binding:enabled')).toHaveCount(0);
         await expect(page.locator('.settings-actions')).toBeHidden();
     });
@@ -1416,7 +1416,9 @@ for (const [key, token, source, displayed, edited] of [
             for (const value of [edited, '']) {
                 await changeButton(row).click();
                 await input.fill(value);
-                await expect(row).toHaveAttribute('data-edit-modified', 'true');
+                await page.locator('#form-code-scope').selectOption('alternate');
+                await expect(page.locator('#unsaved-changes-dialog')).toBeVisible();
+                await page.keyboard.press('Escape');
                 await applyButton(row).click();
                 await expectSingleUpsert(page, token, key, value, (inherited ? 'Customize here: ' : '') + (value || 'Blank'));
             }
@@ -1486,6 +1488,57 @@ for (const [key, token, clear] of [
         await expectSingleUpsert(page, token, key, clear ? '' : typed, clear ? 'Blank' : typed);
     });
 }
+
+test('an incomplete native date guards navigation after rejected Apply until genuinely cleared', async ({ page }) => {
+    const row = rowFor(page, 'nullable_expiration_date');
+    const input = row.locator('input[type=date]');
+    const scope = page.locator('#organization-scope');
+    const dialog = page.locator('#unsaved-changes-dialog');
+    await changeButton(row).click();
+    await expect(input).toHaveValue('');
+    const untouched = page.waitForRequest('**/context?*');
+    await scope.selectOption('21');
+    await untouched;
+    await input.pressSequentially('12');
+    await expect(input).toHaveValue('');
+    expect(await input.evaluate((el: HTMLInputElement) => el.validity.badInput)).toBe(true);
+    await applyButton(row).click();
+    await expect(input).toBeFocused();
+    await expect(row.locator('.setting-value-binding')).toBeDisabled();
+    await scope.selectOption('21');
+    await expect(dialog).toContainText('1 change');
+    await page.keyboard.press('Escape');
+    await expect(scope).toBeFocused();
+    await expectUnsavedWarning(page, 0);
+    await cancelButton(row).click();
+    await page.locator('[data-edit-cancel-keep]').click();
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((el: HTMLInputElement) => el.validity.badInput)).toBe(true);
+    await input.fill('2027-12-31');
+    await scope.selectOption('21');
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await input.fill('');
+    const cleared = page.waitForRequest('**/context?*');
+    await scope.selectOption('21');
+    await cleared;
+    await expect(dialog).toBeHidden();
+});
+
+test('incomplete date counts for discard but stays out of Review and both native saves', async ({ page }) => {
+    const row = rowFor(page, 'nullable_expiration_date');
+    await changeButton(row).click();
+    await page.keyboard.type('12');
+    await applyLabel(page);
+    await page.locator('[data-review-pending]').click();
+    await expect(page.locator('#save-confirm tbody .review-pending-column')).toHaveText(['Given name']);
+    await page.keyboard.press('Escape');
+    await expectSingleUpsert(page, 'setting-28', 'label.NameFirst', 'Given name', 'Given name');
+    await discardChanges(page, 2);
+    await expect(page.locator('#settings-status')).toHaveText('Discarded 2 browser changes.');
+    await changeButton(row).click();
+    expect(await row.locator('input[type=date]').evaluate((el: HTMLInputElement) => el.validity.valid)).toBe(true);
+});
 
 test('an incomplete optional number guards navigation until the entry is cleared', async ({ page }) => {
     const row = rowFor(page, 'add_to_record_set_id');
@@ -1564,6 +1617,9 @@ test('an unconfigured scanner needs a selection before Apply and stays out of un
     await expect(row.locator('[data-idle-text]')).toHaveText('Not configured');
     await changeButton(row).press('Enter');
     await expect(select).toHaveValue('');
+    const untouched = page.waitForRequest('**/context?*');
+    await page.locator('#form-code-scope').selectOption('alternate');
+    await untouched;
     await applyButton(row).click();
     await expect(select).toBeFocused();
     await expect(row.locator('.setting-value-binding')).toBeDisabled();
