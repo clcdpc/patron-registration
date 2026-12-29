@@ -1,3 +1,5 @@
+using Clc.Configuration;
+using Clc.Deployment.AspNetCore;
 using Clc.Melissa;
 using Clc.PatronRegistration.Configuration;
 using Clc.PatronRegistration.Data;
@@ -7,8 +9,7 @@ using Clc.Polaris.Api.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc.DataAnnotations;
-using Microsoft.Extensions.Primitives;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Identity.Web;
 using Clc.PatronRegistration.Administration;
 using Clc.PatronRegistration.Web.Settings;
@@ -22,14 +23,38 @@ namespace Clc.PatronRegistration.Web
         {
             var builder = WebApplication.CreateBuilder(args);
 
-            builder.AddClcConfigFolder();
+            const string applicationDirectory = "clc-patron-registration";
+            builder.AddClcConfiguration(applicationDirectory);
+
+            if (OperatingSystem.IsWindows())
+            {
+                var keys = new DirectoryInfo(Path.Combine(builder.GetClcApplicationPaths().ApplicationDataDirectory, "Keys"));
+                builder.Services.AddDataProtection().SetApplicationName(applicationDirectory).PersistKeysToFileSystem(keys).ProtectKeysWithDpapi(protectToLocalMachine: true);
+            }
+
+            ConfigureServices(builder);
+            var app = builder.Build();
+            ConfigureApplication(app);
+            app.Run();
+        }
+
+        private const string MyAllowSpecificOrigins = "_myAllowSpecificOrigins";
+
+        internal static void ConfigureServices(WebApplicationBuilder builder)
+        {
+            builder.Services.AddClcDeployment();
+
+            // Preserve the framework log threshold when replacing appsettings with the external snapshot.
+            if (builder.Configuration["Logging:LogLevel:Microsoft.AspNetCore"] is null)
+            {
+                builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+            }
 
             IRegistrationConfiguration config = builder.Configuration.Get<RegistrationConfiguration>()!;
             builder.Services.AddSingleton(config);
 
             builder.Services.AddControllersWithViews();
 
-            var MyAllowSpecificOrigins = "_myAllowSpecificOrigins";
             builder.Services.AddCors(options =>
             {
                 options.AddPolicy(name: MyAllowSpecificOrigins,
@@ -100,11 +125,12 @@ namespace Clc.PatronRegistration.Web
             builder.Services.AddSingleton<IAuthorizationHandler, IsClcUserCheckHandler>();
             builder.Services.AddSingleton<IClaimsTransformation>(service =>
                 new ClcAzureAdClaimsTransformer(service.GetRequiredService<AppSettings>()));
+        }
 
+        internal static void ConfigureApplication(WebApplication app)
+        {
+            app.UseClcDeploymentReadiness();
 
-            var app = builder.Build();
-
-            // Configure the HTTP request pipeline.
             if (!app.Environment.IsDevelopment())
             {
                 app.UseExceptionHandler("/Error");
@@ -139,8 +165,7 @@ namespace Clc.PatronRegistration.Web
                 pattern: "create/{orgId?}/{formCode?}",
                 defaults: new { controller = "Registration", action = "Create" });
 
-
-            app.Run();
+            app.Lifetime.ApplicationStarted.Register(app.MarkClcDeploymentReady);
         }
     }
 }
