@@ -281,7 +281,7 @@ function makeRow({ key = "registration_text", valueType = "shortstring", baselin
         ".change-index": index,
         ".change-key": keyControl,
         ".summary-value": summary,
-        ".setting-status > span": null,
+        ".setting-status > span": status,
         ".setting-status": status,
         ".batch-browser-status": batchStatus,
         ".reveal-secret": sensitive ? new NodeStub() : null,
@@ -325,9 +325,9 @@ function makeImageRow({ baselineMode = "inherit", baselineValue = "", inherited 
     fixture.row.dataset.imageInheritedPreviewUrl = inherited && !inheritedMissing ? "/settings/assets/10" : "";
     fixture.row.dataset.imageInheritedFileName = inherited && !inheritedMissing ? "library-header.png" : "";
     fixture.row.dataset.imageInheritedMissing = String(inheritedMissing);
-    fixture.row.dataset.imageIdlePreviewUrl = baselineMode === "customize" ? `/settings/assets/${baselineValue}` : "";
-    fixture.row.dataset.imageIdleFileName = baselineMode === "customize" ? "local-header.png" : "";
-    fixture.row.dataset.imageIdleMissing = "false";
+    fixture.row.dataset.imageIdlePreviewUrl = baselineMode === "customize" ? `/settings/assets/${baselineValue}` : fixture.row.dataset.imageInheritedPreviewUrl;
+    fixture.row.dataset.imageIdleFileName = baselineMode === "customize" ? "local-header.png" : fixture.row.dataset.imageInheritedFileName;
+    fixture.row.dataset.imageIdleMissing = String(baselineMode === "inherit" && inheritedMissing);
     const originalQuery = fixture.row.querySelector;
     fixture.row.querySelector = (selector) => ({ ".setting-change": change, ".image-upload-trigger": change, ".image-choose-another": chooseAnother, ".image-file": imageFile, ".image-pending": pending, ".image-browser-pending": pending, ".image-pending-file-name": pendingFileName, ".image-upload-status": uploadStatus, ".setting-value-binding": fixture.binding, "[data-idle-surface]": fixture.idleSurface, "[data-editor-surface]": fixture.editorSurface }[selector] || originalQuery(selector));
     return { ...fixture, change, chooseAnother, imageFile, pending, pendingPreview, pendingFileName, uploadStatus, idleCard, idlePreview, idleFileName, idleMessage };

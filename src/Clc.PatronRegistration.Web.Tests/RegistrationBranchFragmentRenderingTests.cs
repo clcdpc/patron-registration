@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Reflection;
 using System.Diagnostics;
+using AngleSharp.Html.Parser;
 using Clc.Melissa;
 using Clc.PatronRegistration.Administration;
 using Clc.PatronRegistration.Configuration;
@@ -26,6 +27,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Primitives;
 using Moq;
 
 namespace Clc.PatronRegistration.Tests;
@@ -157,6 +159,63 @@ public sealed class RegistrationBranchFragmentRenderingTests
         }
     }
 
+    [TestMethod]
+    public async Task SettingRow_ImageSummaryAndCardDescribeTheResolvedAssetWhileReviewRetainsLive()
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var definition = new SettingCatalog().All.Single(setting => setting.Key == "header_image_asset_id");
+        var live = new SettingAssetPresentation(42, "Branch & district.png", "/settings/assets/42");
+        var inherited = new SettingAssetPresentation(23, "library.webp", "/settings/assets/23");
+        var replacement = new SettingAssetPresentation(51, "new.png", "/settings/assets/51");
+        var resolution = new ResolvedSetting(definition.Key, "42", 3, "Branch", "", true, "42", false);
+        var row = new SettingRowViewModel("setting-7", definition, resolution, null, null, null, EffectiveAsset: live, StagedAsset: live);
+
+        async Task Check(SettingRowViewModel model, string expected, string liveSummary, SettingAssetPresentation asset = null)
+        {
+            var document = new HtmlParser().ParseDocument(await fixture.RenderSettingRowAsync(model));
+            var summary = document.QuerySelector(".summary-value");
+            Assert.AreEqual(expected, summary.TextContent);
+            Assert.AreEqual(expected, summary.GetAttribute("title"));
+            Assert.AreEqual(liveSummary, document.QuerySelector(".setting-row").GetAttribute("data-live-summary"));
+            var card = document.QuerySelector("[data-idle-image-card]");
+            Assert.AreEqual(asset is null ? null : "https://example.test" + asset.PreviewUrl, card.QuerySelector("img").GetAttribute("src"));
+            Assert.AreEqual(asset is null, card.QuerySelector("img").HasAttribute("hidden"));
+            var visible = card.QuerySelector(asset is null ? "[data-idle-image-message]:not([hidden])" : "[data-idle-image-file]:not([hidden])");
+            Assert.AreEqual(expected, visible.TextContent);
+        }
+
+        await Check(row with { EffectiveAsset = null, EffectiveAssetMissing = true, StagedAsset = null, StagedAssetMissing = true }, "Image missing", "missing configured image");
+        await Check(row, live.FileName, live.FileName, live);
+        var unset = new ResolvedSetting(definition.Key, null, null, "", "", false, null, false);
+        await Check(row with { Resolution = unset, EffectiveAsset = null, StagedAsset = null }, "Not configured", "no configured image");
+
+        var fromLibrary = row with
+        {
+            Resolution = new ResolvedSetting(definition.Key, "23", 2, "Library", "", false, null, true),
+            SourceDescription = "Main Library — Default form",
+            HasInheritedValue = true,
+            InheritedValue = "23",
+            InheritedAsset = inherited,
+            EffectiveAsset = inherited,
+            StagedAsset = inherited
+        };
+        await Check(fromLibrary, inherited.FileName, inherited.FileName, inherited);
+        await Check(fromLibrary with
+        {
+            EffectiveAsset = null, EffectiveAssetMissing = true,
+            InheritedAsset = null, InheritedAssetMissing = true,
+            StagedAsset = null, StagedAssetMissing = true
+        }, "Image missing", "missing configured image");
+        var upsert = row with { DraftId = 7, DraftOperation = DraftOperation.Upsert, DraftValue = "51", StagedAsset = replacement };
+        await Check(upsert, replacement.FileName, live.FileName, replacement);
+        await Check(upsert with { StagedAsset = null, StagedAssetMissing = true }, "Image missing", live.FileName);
+        var removal = row with { DraftId = 7, DraftOperation = DraftOperation.RemoveOverride, StagedAsset = null };
+        await Check(removal, "Not configured", live.FileName);
+        removal = removal with { HasInheritedValue = true, InheritedValue = "23", InheritedSourceDescription = "Main Library — Default form", InheritedAsset = inherited, StagedAsset = inherited };
+        await Check(removal, inherited.FileName, live.FileName, inherited);
+        await Check(removal with { InheritedAsset = null, InheritedAssetMissing = true, StagedAsset = null, StagedAssetMissing = true }, "Image missing", live.FileName);
+    }
+
     [DataTestMethod]
     [DataRow("BARCODE", "barcode")]
     [DataRow("MagStripe", "magstripe")]
@@ -201,6 +260,84 @@ public sealed class RegistrationBranchFragmentRenderingTests
         Assert.AreEqual(header, System.Net.WebUtility.HtmlDecode(source.Groups[1].Value));
         StringAssert.Contains(markup, @"<iframe sandbox="""" class=""setting-html-value-preview""");
         StringAssert.Contains(markup, @"data-html-capable=""true""");
+    }
+
+    [TestMethod]
+    public async Task SettingsIndex_BindsOnlyEnabledOrdinaryAndBatchChangesForBothSaveActions()
+    {
+        using var fixture = BranchFixture.Create(headerImageAssetId: null, cssFile: string.Empty);
+        var catalog = new SettingCatalog();
+        const string source = "West & Central Library — student form";
+        SettingRowViewModel Inherited(string token, string key, string value)
+        {
+            var definition = catalog.All.Single(setting => setting.Key == key);
+            var resolution = new ResolvedSetting(key, value, 2, "Library", "student", false, null, true);
+            return new SettingRowViewModel(token, definition, resolution, null, null, 7, source, value, true, InheritedSourceDescription: source);
+        }
+
+        var label = Inherited("setting-35", "label.NameFirst", "First name") with
+        {
+            Resolution = new ResolvedSetting("label.NameFirst", "Local name", 3, "Branch", "student", true, "Local name", false),
+            SourceDescription = "West Branch — student form",
+            DraftOperation = DraftOperation.Upsert,
+            DraftValue = "Draft name"
+        };
+        var model = new SettingsIndexViewModel
+        {
+            OrganizationId = 3,
+            FormCode = "student",
+            ScopeVersion = 9,
+            ActiveDraft = new SettingDraft(7, 3, "student", 9, DraftStatus.Active, [new SettingMutation("label.NameFirst", DraftOperation.Upsert, "Draft name")]) { Revision = 4 },
+            Settings = [Inherited("setting-8", "school_info_field_legend", "School"), label, Inherited("setting-41", "label.NameLast", "Last name")]
+        };
+        var document = new HtmlParser().ParseDocument(await fixture.RenderSettingsAsync("Index", model));
+        var form = document.QuerySelector("#settings-form");
+        StringAssert.EndsWith(form.GetAttribute("action"), "/DirectSave");
+        StringAssert.EndsWith(document.QuerySelector("[data-submit-kind=draft]").GetAttribute("formaction"), "/SaveToSharedDraft");
+        var ordinary = document.QuerySelector("[data-setting-key=school_info_field_legend]");
+        var batch = document.QuerySelector("[data-setting-key='label.NameFirst']");
+        var temporary = document.QuerySelector("[data-setting-key='label.NameLast']");
+        Assert.AreEqual("Inherited from " + source, ordinary.QuerySelector(".setting-status").TextContent);
+        Assert.AreEqual("Inherited from " + source, temporary.QuerySelector(".setting-scope-status").TextContent);
+        Assert.AreEqual("Shared draft", batch.QuerySelector(".setting-scope-status").TextContent);
+        Assert.AreEqual("Draft name", batch.QuerySelector("[data-idle-text]").TextContent);
+        Assert.AreEqual("Local name", batch.GetAttribute("data-live-summary"));
+        Assert.AreEqual(0, document.QuerySelectorAll("input[form=settings-form]:enabled").Length);
+        Assert.IsNull(temporary.QuerySelector(".setting-value").GetAttribute("name"));
+
+        // Simulate Apply and confirmed Revert on the two rows. MVC must use the
+        // rendered collection indexes, including the gap for the untouched row.
+        foreach (var row in new[] { ordinary, batch })
+        {
+            row.QuerySelector(".operation").SetAttribute("value", row == ordinary ? "Upsert" : "RemoveOverride");
+            row.QuerySelector(".setting-value-binding").SetAttribute("value", "");
+            foreach (var input in row.QuerySelectorAll("input[form=settings-form]"))
+            {
+                input.RemoveAttribute("disabled");
+            }
+        }
+        var fields = document.QuerySelectorAll("#settings-form input[name], input[form=settings-form][name]:enabled")
+            .GroupBy(input => input.GetAttribute("name"))
+            .ToDictionary(group => group.Key, group => new StringValues(group.Select(input => input.GetAttribute("value")).ToArray()), StringComparer.OrdinalIgnoreCase);
+        var values = new FormValueProvider(BindingSource.Form, new FormCollection(fields), System.Globalization.CultureInfo.InvariantCulture);
+        var live = new SaveSettingsRequest();
+        var draft = new SaveToSharedDraftRequest();
+        Assert.IsTrue(await fixture.Controller.TryUpdateModelAsync(live, "", values));
+        Assert.IsTrue(await fixture.Controller.TryUpdateModelAsync(draft, "", values));
+        Assert.AreEqual((3, "student", 9L), (live.OrganizationId, live.FormCode, live.ExpectedVersion));
+        Assert.AreEqual((3, "student", 9L), (draft.OrganizationId, draft.FormCode, draft.ExpectedVersion));
+        Assert.AreEqual(7L, draft.ExpectedDraftId);
+        Assert.AreEqual(4L, draft.ExpectedDraftRevision);
+        foreach (var changes in new[] { live.Changes, draft.Changes })
+        {
+            Assert.AreEqual(2, changes.Count);
+            Assert.AreEqual("Upsert", changes[0].Operation);
+            Assert.AreEqual("school_info_field_legend", changes[0].Key);
+            Assert.IsNull(changes[0].Value); // MVC binds empty strings to null. The operation carries the intent.
+            Assert.AreEqual("RemoveOverride", changes[1].Operation);
+            Assert.AreEqual("label.NameFirst", changes[1].Key);
+            Assert.IsNull(changes[1].Value);
+        }
     }
 
     [TestMethod]

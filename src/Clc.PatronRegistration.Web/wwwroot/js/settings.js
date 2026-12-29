@@ -169,8 +169,9 @@
     }
 
     function baselineState(row) {
-        const mode = row?.dataset?.baselineMode || "customize";
-        return { mode, operation: mode === "inherit" ? "RemoveOverride" : "Upsert", value: sourceValue(row, row.dataset.baselineValue) };
+        return row.dataset.baselineMode === "inherit"
+            ? { operation: "RemoveOverride", value: "" }
+            : { operation: "Upsert", value: sourceValue(row, row.dataset.baselineValue) };
     }
 
     function booleanValueControls(row) {
@@ -200,7 +201,7 @@
         }
     }
 
-    function editorValue(row) {
+    function editorValue(row, appliedValue) {
         if (controls(row, "[data-ip-prefix-editor]")) return ipPrefixValue(row);
         const booleans = booleanValueControls(row);
         if (booleans.length) return booleans.find((control) => control.checked)?.dataset?.value || booleans.find((control) => control.checked)?.value || "false";
@@ -209,9 +210,8 @@
         if (value && (control.type === "number" || row.dataset.valueType === "enumeration")) {
             const spelling = controlSpelling(row, value);
             const baseline = baselineState(row);
-            if (baseline.mode === "customize" && spelling === controlSpelling(row, baseline.value)) return baseline.value;
-            const applied = ensureEditorState(row).value;
-            if (spelling === controlSpelling(row, applied)) return applied;
+            if (baseline.operation === "Upsert" && spelling === controlSpelling(row, baseline.value)) return baseline.value;
+            if (spelling === controlSpelling(row, appliedValue)) return appliedValue;
         }
         return value;
     }
@@ -241,31 +241,9 @@
         } else control.value = spelling;
     }
 
-    function ensureEditorState(row) {
-        if (row?._settingsEditorState) return row._settingsEditorState;
-        const baseline = baselineState(row);
-        row._settingsEditorState = {
-            mode: baseline.mode,
-            value: baseline.mode === "customize" ? baseline.value : sourceValue(row, row.dataset.inheritedValue),
-            editing: false
-        };
-        return row._settingsEditorState;
-    }
-
-    function proposedState(row) {
-        if (typeof row?._settingsProposedState === "function") return row._settingsProposedState();
-        const state = ensureEditorState(row);
-        if (state.mode === "inherit") return { ...state, operation: "RemoveOverride", value: "" };
-        return { ...state, mode: "customize", operation: "Upsert" };
-    }
-
-    function sameState(row, proposed, baseline = baselineState(row)) {
-        // Sensitive values are never loaded into the browser. An empty
-        // replacement while editing therefore leaves an inherited baseline
-        // semantically untouched until a replacement is entered.
-        if (row?.dataset?.sensitive === "true" && baseline.mode === "inherit" && proposed.mode === "customize" && !normalizeValue(row, proposed.value)) return true;
-        if (proposed.mode !== baseline.mode) return false;
-        return proposed.mode === "inherit" || normalizeValue(row, proposed.value) === normalizeValue(row, baseline.value);
+    function sameState(row, applied, baseline) {
+        if (applied.operation !== baseline.operation) return false;
+        return applied.operation === "RemoveOverride" || normalizeValue(row, applied.value) === normalizeValue(row, baseline.value);
     }
 
     function setBindingEnabled(row, enabled, state) {
@@ -352,20 +330,7 @@
         return String(value ?? "").trim() || "Blank";
     }
 
-    function renderBrowserPendingSummary(row, state) {
-        const summary = controls(row, ".summary-value");
-        const status = controls(row, ".setting-status > span") || controls(row, ".setting-status");
-        const pendingValue = safeBrowserSummary(row, state.value, state.operation);
-        const text = `Unsaved: ${pendingValue}`;
-        if (summary) {
-            summary.textContent = text;
-            summary.setAttribute?.("title", text);
-        }
-        if (status) status.textContent = "Unsaved in this browser";
-    }
-
-    function updateEditorAvailability(row, state) {
-        const enabled = Boolean(state.editing);
+    function updateEditorAvailability(row, enabled) {
         valueControls(row).forEach((control) => {
             const tagName = String(control.tagName || "").toUpperCase();
             const type = String(control.type || "").toLowerCase();
@@ -382,7 +347,6 @@
         controlsAll(row, ".ip-prefix-add, .ip-prefix-remove").forEach((control) => { control.disabled = !enabled; });
         const reveal = controls(row, ".reveal-secret");
         if (reveal) reveal.disabled = !enabled;
-        row.dataset.editing = state.editing ? "true" : "false";
     }
 
     function displayValue(row, value, hasValue = true) {
@@ -402,21 +366,14 @@
             if (date && !Number.isNaN(date.valueOf())) return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(date);
         }
         if (row?.dataset?.settingKey === "reset_seconds") return `${text} seconds`;
-        if (row?.dataset?.valueType === "image") return row.dataset.imageInheritedFileName || "Uploaded image";
         return text;
     }
 
     function updateIdleSurface(row, state) {
         const idle = controls(row, "[data-idle-surface]");
-        const editor = controls(row, "[data-editor-surface]");
-        if (!idle || !editor) return;
-        idle.hidden = Boolean(state.editing);
-        editor.hidden = !state.editing;
-
-        if (state.editing) return;
         const hasInherited = row?.dataset?.hasInherited === "true";
         const inheritedValue = row?.dataset?.inheritedValue || "";
-        const useInherited = state.mode === "inherit";
+        const useInherited = state.operation === "RemoveOverride";
         const value = useInherited ? inheritedValue : state.value || "";
         const hasValue = useInherited ? hasInherited : true;
         const html = controls(idle, "[data-idle-html]");
@@ -599,42 +556,43 @@
         if (statusFilter?.value === "unsaved") applyFilters();
     }
 
-    function updateStandardRow(row, settingsForm = editor, options = {}) {
-        const state = proposedState(row);
-        const baseline = baselineState(row);
-        const dirty = !sameState(row, state, baseline);
-        row.dataset.dirty = dirty.toString();
-        setBindingEnabled(row, dirty, state);
-        updateEditorAvailability(row, state);
-        updateIdleSurface(row, state);
+    function initializeRowPresentation(row, settingsForm, baseline) {
+        const summary = controls(row, ".summary-value");
+        const status = controls(row, ".setting-status > span");
+        const scopeStatus = controls(row, ".setting-scope-status");
+        const cleanSummary = summary?.textContent;
+        const cleanTitle = summary?.getAttribute("title");
+        const cleanScope = scopeStatus.textContent;
+        const idle = controls(row, "[data-idle-surface]");
+        const editorSurface = controls(row, "[data-editor-surface]");
         const change = controls(row, ".setting-change");
         const apply = controls(row, ".setting-apply");
         const cancel = controls(row, ".setting-cancel");
         const revert = controls(row, ".setting-revert");
-        const scopeStatus = controls(row, ".setting-scope-status");
-        if (change) change.hidden = Boolean(state.editing);
-        if (apply) apply.hidden = !state.editing;
-        if (cancel) cancel.hidden = !state.editing;
-        if (revert) {
-            const canRevert = !state.editing && state.mode === "customize" && (baseline.mode === "customize" || dirty);
-            revert.hidden = !canRevert;
-        }
-        if (scopeStatus) scopeStatus.textContent = state.editing ? "Editing" : dirty ? "Unsaved in this browser" : row._settingsScopeCleanStatus || "";
-        if (dirty) {
-            renderBrowserPendingSummary(row, state);
-        } else {
-            const clean = row._settingsCleanPresentation;
-            const summary = controls(row, ".summary-value");
-            const status = controls(row, ".setting-status > span") || controls(row, ".setting-status");
-            if (summary && clean) {
-                summary.textContent = clean.summary;
-                if (clean.title === null || clean.title === undefined) summary.removeAttribute?.("title");
-                else summary.setAttribute?.("title", clean.title);
+
+        return function renderRow(applied, editing, options = {}) {
+            const dirty = !sameState(row, applied, baseline);
+            row.dataset.dirty = String(dirty);
+            row.dataset.editing = String(editing);
+            setBindingEnabled(row, dirty, applied);
+            idle.hidden = editing;
+            editorSurface.hidden = !editing;
+            change.hidden = editing;
+            apply.hidden = !editing;
+            cancel.hidden = !editing;
+            revert.hidden = editing || applied.operation !== "Upsert";
+            scopeStatus.textContent = editing ? "Editing" : dirty ? "Unsaved in this browser" : cleanScope;
+
+            // Batch table rows have no disclosure summary.
+            if (summary) {
+                summary.textContent = dirty ? `Unsaved: ${pendingSummary(row, applied)}` : cleanSummary;
+                const title = dirty ? summary.textContent : cleanTitle;
+                if (title == null) summary.removeAttribute("title");
+                else summary.setAttribute("title", title);
+                status.textContent = dirty ? "Unsaved in this browser" : cleanScope;
             }
-            if (status && clean) status.textContent = clean.status;
-        }
-        if (options.updateActions !== false) updatePendingActions(settingsForm);
-        return dirty;
+            if (options.updateActions !== false) updatePendingActions(settingsForm);
+        };
     }
 
     function syncBlockingStatus(settingsForm = editor, status = statusRegion) {
@@ -652,87 +610,71 @@
         }
     }
 
-    function initializeStandardRow(row, settingsForm) {
-        const summary = controls(row, ".summary-value");
-        const status = controls(row, ".setting-status > span") || controls(row, ".setting-status");
-        const scopeStatus = controls(row, ".setting-scope-status");
-        row._settingsCleanPresentation = { summary: summary?.textContent || "", title: summary?.getAttribute?.("title"), status: status?.textContent || "" };
-        row._settingsScopeCleanStatus = scopeStatus?.textContent || row._settingsCleanPresentation.status;
-        ensureEditorState(row);
-
-        const change = controls(row, ".setting-change");
-        const apply = controls(row, ".setting-apply");
-        const cancel = controls(row, ".setting-cancel");
-        const revert = controls(row, ".setting-revert");
-
-        // Single-line inputs remove line breaks, and email and URL inputs trim
-        // whitespace. Compare with what the browser actually accepted on Change.
+    function initializeStandardRow(row, settingsForm = editor) {
+        const baseline = baselineState(row);
+        const renderRow = initializeRowPresentation(row, settingsForm, baseline);
+        const sensitive = row.dataset.sensitive === "true";
+        let applied = baseline;
+        // Native controls can strip line breaks or whitespace. Keep the accepted
+        // opening value separate from the source spelling used for submission.
         let initialEditorValue;
-
+        const currentSource = () => applied.operation === "Upsert" ? applied.value : sourceValue(row, row.dataset.inheritedValue);
+        const readEditor = () => editorValue(row, currentSource());
+        row._settingsProposedState = () => applied;
         // An incomplete native date or number may be empty without firing an input event.
-        row._hasTemporaryChanges = () => valueControls(row).some(control => control.validity?.badInput) || editorValue(row) !== initialEditorValue;
+        row._hasTemporaryChanges = () => valueControls(row).some(control => control.validity?.badInput) || readEditor() !== initialEditorValue;
+
+        function resetControls() {
+            if (sensitive) resetSensitiveEditor(row);
+            else setEditorValue(row, currentSource());
+        }
 
         function beginEdit() {
-            const state = ensureEditorState(row);
-            if (state.editing) return;
-            state.editing = true;
-            if (row.dataset?.sensitive === "true") {
-                setEditorValue(row, "");
-                resetSensitiveEditor(row);
-            } else setEditorValue(row, state.value);
-            initialEditorValue = editorValue(row);
-            updateStandardRow(row, settingsForm);
+            if (initialEditorValue !== undefined) return;
+            resetControls();
+            initialEditorValue = readEditor();
+            updateEditorAvailability(row, true);
+            renderRow(applied, true);
             (valueControls(row)[0] || controls(row, ".ip-prefix-input"))?.focus?.();
         }
 
-        function validateEditor() {
-            const controlsToValidate = valueControls(row).filter((control) => !control.disabled);
-            const invalid = controlsToValidate.find((control) => typeof control.checkValidity === "function" && !control.checkValidity());
-            if (invalid) { invalid.reportValidity?.(); return false; }
-            return true;
+        function finishEdit(next, options) {
+            applied = next;
+            initialEditorValue = undefined;
+            resetControls();
+            updateEditorAvailability(row, false);
+            updateIdleSurface(row, applied);
+            renderRow(applied, false, options);
         }
 
         function discardEdit() {
-            const state = ensureEditorState(row);
-            if (!state.editing) return;
-            state.editing = false;
-            if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
-            else setEditorValue(row, state.value);
-            updateStandardRow(row, settingsForm);
+            if (initialEditorValue === undefined) return;
+            finishEdit(applied);
             focusAfterEdit(row);
         }
 
         function applyEdit() {
-            const state = ensureEditorState(row);
-            if (!state.editing || !validateEditor()) return false;
-            const value = editorValue(row);
-            if (row.dataset?.sensitive === "true" && !value) {
-                discardEdit();
-                return true;
+            if (initialEditorValue === undefined) return;
+            const invalid = valueControls(row).find(control => !control.disabled && control.checkValidity && !control.checkValidity());
+            if (invalid) {
+                invalid.reportValidity?.();
+                return;
             }
-            state.mode = "customize";
-            if (value !== initialEditorValue) state.value = normalizeValue(row, value);
-            state.editing = false;
-            if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
-            else setEditorValue(row, state.value);
-            updateStandardRow(row, settingsForm);
+            const value = readEditor();
+            if (sensitive && !value) {
+                discardEdit();
+                return;
+            }
+            finishEdit({ operation: "Upsert", value: value === initialEditorValue ? currentSource() : normalizeValue(row, value) });
             focusAfterEdit(row);
-            return true;
         }
 
-        change?.addEventListener("click", beginEdit);
-        apply?.addEventListener("click", applyEdit);
-        cancel?.addEventListener("click", () => openEditCancelDialog(row, cancel, discardEdit));
-        row._applyRevert = () => {
-            const state = ensureEditorState(row);
-            state.mode = "inherit";
-            state.value = row.dataset?.sensitive === "true" ? "" : sourceValue(row, row.dataset.inheritedValue);
-            state.editing = false;
-            setEditorValue(row, state.value);
-            if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
-            updateStandardRow(row, settingsForm);
-        };
-        revert?.addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
+        const cancel = controls(row, ".setting-cancel");
+        controls(row, ".setting-change").addEventListener("click", beginEdit);
+        controls(row, ".setting-apply").addEventListener("click", applyEdit);
+        cancel.addEventListener("click", () => openEditCancelDialog(row, cancel, discardEdit));
+        row._applyRevert = () => finishEdit({ operation: "RemoveOverride", value: "" });
+        controls(row, ".setting-revert").addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
 
         const reveal = controls(row, ".reveal-secret");
         reveal?.addEventListener("click", () => {
@@ -776,17 +718,16 @@
             wrapper.children?.[0]?.focus?.();
         });
 
-        row._discardPendingChange = (options = {}) => {
-            const baseline = baselineState(row);
-            const state = ensureEditorState(row);
-            state.mode = baseline.mode;
-            state.value = baseline.mode === "customize" ? baseline.value : sourceValue(row, row.dataset.inheritedValue);
-            state.editing = false;
-            if (row.dataset?.sensitive === "true") resetSensitiveEditor(row);
-            else setEditorValue(row, state.value);
-            updateStandardRow(row, settingsForm, options);
-        };
-        updateStandardRow(row, settingsForm);
+        row._discardPendingChange = options => finishEdit(baseline, options);
+        updateEditorAvailability(row, false);
+        updateIdleSurface(row, applied);
+        renderRow(applied, false);
+    }
+
+    function pendingSummary(row, applied) {
+        if (row.dataset.valueType !== "image") return safeBrowserSummary(row, applied.value, applied.operation);
+        if (applied.missing) return "Inherited image missing";
+        return applied.fileName || "Remove customization";
     }
 
     function initializeImageRow(row, settingsForm) {
@@ -801,18 +742,14 @@
         const pendingPreview = controls(pending, ".image-pending-preview") || controls(pending, "img");
         const pendingFileName = controls(pending, ".image-pending-file-name");
         const uploadStatus = controls(pending, ".image-upload-status");
-        const summary = controls(row, ".summary-value");
-        const rowStatus = controls(row, ".setting-status > span") || controls(row, ".setting-status");
-        const scopeStatus = controls(row, ".setting-scope-status");
         const idleSurface = controls(row, "[data-idle-surface]");
-        const editorSurface = controls(row, "[data-editor-surface]");
-        const clean = { summary: summary?.textContent || "", title: summary?.getAttribute?.("title"), status: rowStatus?.textContent || "" };
         const baseline = {
             ...baselineState(row),
             fileName: row.dataset.imageIdleFileName,
             previewUrl: row.dataset.imageIdlePreviewUrl,
             missing: row.dataset.imageIdleMissing === "true"
         };
+        const renderRow = initializeRowPresentation(row, activeForm, baseline);
         let applied = baseline;
         let editing = false;
         let staged = null;
@@ -832,14 +769,7 @@
             const preview = controls(card, "[data-idle-image-preview]");
             const file = controls(card, "[data-idle-image-file]");
             const message = controls(card, "[data-idle-image-message]");
-            const inherited = applied.mode === "inherit";
-            const hasInherited = row.dataset.hasInherited === "true";
-            const previewUrl = inherited ? row.dataset.imageInheritedPreviewUrl : applied.previewUrl;
-            const fileName = inherited ? row.dataset.imageInheritedFileName : applied.fileName;
-            const missing = inherited ? row.dataset.imageInheritedMissing === "true" : applied.missing;
-            const messageText = inherited
-                ? missing ? "The inherited uploaded image is missing." : hasInherited ? "Use inherited image." : "No image will be configured."
-                : missing ? "The configured uploaded image is missing." : hasInherited ? "No image configured." : "Not configured";
+            const { fileName, previewUrl, missing } = applied;
             if (preview) {
                 preview.hidden = !previewUrl;
                 if (previewUrl) preview.src = previewUrl;
@@ -847,8 +777,9 @@
             }
             if (file) { file.hidden = !fileName; file.textContent = fileName || ""; }
             if (message) {
-                message.hidden = Boolean(previewUrl || fileName) && !missing;
-                message.textContent = messageText;
+                message.hidden = Boolean(fileName);
+                message.classList.toggle("setting-missing-asset", Boolean(missing));
+                message.textContent = missing ? (applied === baseline ? "Image missing" : pendingSummary(row, applied)) : "Not configured";
             }
         }
 
@@ -870,33 +801,11 @@
         }
 
         function renderImage(options = {}) {
-            const state = applied;
-            const dirty = !sameState(row, state, baseline);
-            row.dataset.dirty = dirty.toString();
-            row.dataset.editing = editing ? "true" : "false";
             if (upload) row.dataset.imageUploading = "true";
             else delete row.dataset.imageUploading;
-            if (idleSurface) idleSurface.hidden = editing;
-            if (editorSurface) editorSurface.hidden = !editing;
-            renderImageIdle();
             if (imageFile) imageFile.disabled = !editing;
-            setBindingEnabled(row, dirty, state);
-            if (dirty) {
-                const pendingText = state.operation === "RemoveOverride"
-                    ? (row.dataset.hasInherited === "true" ? "Use inherited image" : "Remove customization")
-                    : applied.fileName || "new image";
-                if (summary) { summary.textContent = `Unsaved: ${pendingText}`; summary.setAttribute?.("title", summary.textContent); }
-                if (rowStatus) rowStatus.textContent = "Unsaved in this browser";
-            } else {
-                if (summary) { summary.textContent = clean.summary; clean.title === null ? summary.removeAttribute?.("title") : summary.setAttribute?.("title", clean.title); }
-                if (rowStatus) rowStatus.textContent = clean.status;
-            }
-            if (scopeStatus) scopeStatus.textContent = editing ? "Editing" : dirty ? "Unsaved in this browser" : clean.status;
-            if (change) change.hidden = editing;
-            if (apply) apply.hidden = !editing;
-            if (cancel) cancel.hidden = !editing;
-            if (revert) revert.hidden = editing || !(state.mode === "customize" && (baseline.mode === "customize" || dirty));
-            if (options.updateActions !== false) updatePendingActions(activeForm);
+            renderRow(applied, editing, options);
+            renderImageIdle();
             syncBlockingStatus(activeForm);
             renderPending();
         }
@@ -958,7 +867,7 @@
                 releasePreview(staged);
                 if (result.previewUrl) releasePreview(request);
                 staged = {
-                    mode: "customize", operation: "Upsert", value: String(assetId),
+                    operation: "Upsert", value: String(assetId),
                     fileName: result.fileName || file.name, previewUrl: result.previewUrl || request.previewUrl
                 };
             } catch (error) {
@@ -975,7 +884,12 @@
         change?.addEventListener("click", beginImageEdit);
         apply?.addEventListener("click", applyImageEdit);
         cancel?.addEventListener("click", () => openEditCancelDialog(row, cancel, discardImageEdit));
-        row._applyRevert = () => finishEdit({ mode: "inherit", operation: "RemoveOverride", value: "" });
+        row._applyRevert = () => finishEdit(baseline.operation === "RemoveOverride" ? baseline : {
+            operation: "RemoveOverride", value: "",
+            fileName: row.dataset.imageInheritedFileName,
+            previewUrl: row.dataset.imageInheritedPreviewUrl,
+            missing: row.dataset.imageInheritedMissing === "true"
+        });
         revert?.addEventListener("click", (event) => openRevertDialog(row, event.currentTarget));
         chooseAnother?.addEventListener("click", () => imageFile?.click?.());
         imageFile?.addEventListener("change", () => {
@@ -1074,7 +988,7 @@
         tbody?.replaceChildren?.();
         let valid = true;
         settingsForm?.querySelectorAll?.('.setting-row[data-dirty="true"]')?.forEach((row) => {
-            const state = proposedState(row);
+            const state = row._settingsProposedState();
             if (row.dataset.valueType === "image" && state.operation === "Upsert" && (!Number.isInteger(Number(state.value)) || Number(state.value) <= 0)) {
                 if (options.validateImages !== false) {
                     valid = false;
@@ -1396,7 +1310,7 @@
     form?.addEventListener("formdata", ({ formData }) => {
         editor.querySelectorAll('.setting-row[data-sensitive="true"][data-dirty="true"]').forEach((row) => {
             const binding = controls(row, ".setting-value-binding");
-            if (formData.has(binding.name)) formData.set(binding.name, proposedState(row).value);
+            if (formData.has(binding.name)) formData.set(binding.name, row._settingsProposedState().value);
         });
     });
     form?.addEventListener("submit", handleSubmit);

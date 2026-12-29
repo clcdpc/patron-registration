@@ -427,43 +427,6 @@ public sealed class RegistrationFormAssetTests
     }
 
     [TestMethod]
-    public void SettingsImageRow_ReportsMissingDatabaseAssetWithoutLegacyFallback()
-    {
-        var root = FindRepositoryRoot();
-        var row = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/Views/Settings/_SettingRow.cshtml"));
-
-        StringAssert.Contains(row, "else if (idleAssetMissing)");
-        StringAssert.Contains(row, "The configured uploaded image is missing.");
-        StringAssert.Contains(row, "class=\"image-setting\"");
-        StringAssert.Contains(row, "class=\"setting-change @(isImage ? \"image-upload-trigger\" : null)\"");
-        StringAssert.Contains(row, "class=\"image-choose-another\"");
-        StringAssert.Contains(row, "class=\"setting-revert\"");
-        Assert.IsFalse(row.Contains("image-undo-pending", StringComparison.Ordinal));
-        StringAssert.Contains(row, "data-image-inherited-missing=");
-        Assert.IsFalse(row.Contains("image-value-editor", StringComparison.Ordinal));
-        Assert.IsFalse(row.Contains("image-edit-current", StringComparison.Ordinal));
-        Assert.IsFalse(row.Contains("legacy", StringComparison.OrdinalIgnoreCase));
-        Assert.IsFalse(row.Contains("LegacyImageUrl", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    public void SettingsImageRow_DistinguishesInheritedMissingAssetFromNoInheritedImage()
-    {
-        var root = FindRepositoryRoot();
-        var row = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/Views/Settings/_SettingRow.cshtml"));
-        var script = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/wwwroot/js/settings.js"));
-
-        StringAssert.Contains(row, "data-image-inherited-missing=");
-        StringAssert.Contains(row, "data-image-idle-missing=");
-        StringAssert.Contains(script, "row.dataset.imageInheritedMissing === \"true\"");
-        StringAssert.Contains(script, "The inherited uploaded image is missing.");
-        StringAssert.Contains(script, "Use inherited image.");
-        StringAssert.Contains(script, "No image will be configured.");
-        Assert.IsTrue(script.IndexOf("The inherited uploaded image is missing.", StringComparison.Ordinal)
-            < script.IndexOf("No image will be configured.", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
     public void AssetEndpointIsAnonymousButDoesNotExposeAdministrativeOperations()
     {
         var endpoint = typeof(RegistrationFormAssetsController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), true);

@@ -10,19 +10,13 @@
     bool isImage = definition.ValueType == SettingValueType.Image;
     bool isHtml = SafeHtmlPolicy.IsHtmlExecutionContext(definition);
     bool hasDraftOperation = Model.DraftOperation.HasValue;
-    bool isRemoveOverride = Model.DraftOperation == DraftOperation.RemoveOverride;
     bool isDraftUpsert = Model.DraftOperation == DraftOperation.Upsert;
     bool multiline = isHtml || definition.ValueType is SettingValueType.LongString or SettingValueType.EmailTemplate;
 
     // A loaded shared-draft operation is server state and becomes the browser
     // baseline without being treated as an unsaved browser change.
-    var baselineOperation = Model.DraftOperation switch
-    {
-        DraftOperation.Upsert => "Upsert",
-        DraftOperation.RemoveOverride => "RemoveOverride",
-        _ => resolution.OwnsOverride ? "Upsert" : "RemoveOverride"
-    };
-    var baselineMode = baselineOperation == "Upsert" ? "customize" : "inherit";
+    var baselineOperation = Model.DraftOperation ?? (resolution.OwnsOverride ? DraftOperation.Upsert : DraftOperation.RemoveOverride);
+    var baselineMode = baselineOperation == DraftOperation.Upsert ? "customize" : "inherit";
     var customValue = isDraftUpsert ? Model.DraftValue : resolution.OwnsOverride ? resolution.CurrentOverrideValue : null;
     var inheritedValue = Model.HasInheritedValue ? Model.InheritedValue : null;
     var baselineValue = baselineMode == "customize" ? customValue ?? string.Empty : string.Empty;
@@ -35,27 +29,20 @@
     var idleHtml = !definition.IsSensitive && isHtml && idleHasValue ? SafeHtmlPolicy.SanitizeForSetting(definition, idleValue) : string.Empty;
     var safeEffective = definition.IsSensitive ? string.Empty : resolution.EffectiveValue;
     var searchText = $"{definition.DisplayName} {definition.Key} {definition.Description} {safeEffective}".ToLowerInvariant();
-    var presentation = Clc.PatronRegistration.Web.Models.SettingValuePresentation.ForRow(Model);
+    var presentation = SettingValuePresentation.ForRow(Model);
     var useCompactSourceSummary = !definition.IsSensitive && (isHtml || definition.ValueType == SettingValueType.EmailTemplate);
     var idleText = definition.IsSensitive
         ? idleHasValue ? "Configured" : "Not configured"
         : isHtml
             ? !idleHasValue ? "Not configured" : string.IsNullOrEmpty(idleHtml) ? "Blank" : "HTML configured"
-            : definition.Key.Equals("show_dl_ips", StringComparison.OrdinalIgnoreCase)
-                ? !idleHasValue ? "Not configured" : string.IsNullOrWhiteSpace(idleValue) ? "Blank" : string.Join(", ", idleValue!.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                : Clc.PatronRegistration.Web.Models.SettingValuePresentation.FriendlyValue(definition, idleValue, idleHasValue);
-    var drawerSummary = useCompactSourceSummary ? presentation.Value : idleText;
+            : presentation.Value;
+    var drawerSummary = definition.IsSensitive ? idleText : presentation.Value;
     var idleFullText = definition.IsSensitive ? idleText : idleValue is { Length: 0 } && idleHasValue ? "Blank" : idleValue ?? idleText;
     var inheritedSource = Model.InheritedSourceDescription ?? Model.SourceDescription;
     var inheritedSourceLabel = string.IsNullOrWhiteSpace(inheritedSource) ? "inherited" : inheritedSource;
-    var rowStatus = hasDraftOperation
-        ? isRemoveOverride ? "Shared draft — use inherited value" : "Shared draft"
-        : baselineMode == "customize"
-            ? "Customized here"
-            : Model.HasInheritedValue ? $"Inherited from {inheritedSourceLabel}" : "Not configured";
-    var inheritedSummary = Model.Definition.IsSensitive || !Model.HasInheritedValue
+    var inheritedSummary = definition.IsSensitive || isImage || !Model.HasInheritedValue
         ? string.Empty
-        : Clc.PatronRegistration.Web.Models.SettingValuePresentation.FriendlyValue(Model.Definition, Model.InheritedValue, true);
+        : SettingValuePresentation.FriendlyValue(Model.Definition, Model.InheritedValue, true);
     var inheritedHtml = !definition.IsSensitive && isHtml && Model.HasInheritedValue
         ? SafeHtmlPolicy.SanitizeForSetting(definition, Model.InheritedValue)
         : string.Empty;
@@ -75,12 +62,7 @@
     var validationError = Model.ValidationError;
     var validationErrorId = string.IsNullOrWhiteSpace(validationError) ? null : $"{token}-validation-error";
     var revertLabel = Model.HasInheritedValue ? (isImage ? $"Revert to {inheritedSourceLabel} image…" : $"Revert to {inheritedSourceLabel} value…") : "Remove customization…";
-    var idleAsset = hasDraftOperation
-        ? isRemoveOverride ? Model.InheritedAsset : Model.StagedAsset
-        : baselineMode == "customize" ? Model.EffectiveAsset : Model.InheritedAsset;
-    var idleAssetMissing = hasDraftOperation
-        ? isRemoveOverride ? Model.InheritedAssetMissing : Model.StagedAssetMissing
-        : baselineMode == "customize" ? Model.EffectiveAssetMissing : Model.InheritedAssetMissing;
+    var idleAsset = Model.StagedAsset;
 }
 <details class="setting-row"
          open="@(validationErrorId is not null)"
@@ -105,7 +87,7 @@
          data-image-inherited-missing="@Model.InheritedAssetMissing.ToString().ToLowerInvariant()"
          data-image-inherited-preview-url="@(Model.InheritedAsset?.PreviewUrl ?? string.Empty)"
          data-image-inherited-file-name="@(Model.InheritedAsset?.FileName ?? string.Empty)"
-         data-image-idle-missing="@idleAssetMissing.ToString().ToLowerInvariant()"
+         data-image-idle-missing="@Model.StagedAssetMissing.ToString().ToLowerInvariant()"
          data-image-idle-preview-url="@(idleAsset?.PreviewUrl ?? string.Empty)"
          data-image-idle-file-name="@(idleAsset?.FileName ?? string.Empty)">
     <input class="change-index" type="hidden" form="settings-form" name="Changes.Index" value="@token" disabled />
@@ -116,7 +98,7 @@
         <span class="setting-summary-content">
             <span class="setting-name">@definition.DisplayName</span>
             <span class="summary-value" title="@drawerSummary">@drawerSummary</span>
-            <span class="setting-status"><span>@rowStatus</span></span>
+            <span class="setting-status"><span>@presentation.Status</span></span>
         </span>
     </summary>
     <div class="setting-content">
@@ -127,7 +109,7 @@
         <p class="setting-description">@definition.Description</p>
         <div class="setting-value-header">
             <strong>Value</strong>
-            <span class="setting-scope-status">@rowStatus</span>
+            <span class="setting-scope-status">@presentation.Status</span>
             <div class="setting-scope-actions">
                 <button type="button" class="setting-change @(isImage ? "image-upload-trigger" : null)" aria-label="@(isImage ? "Change image" : "Change") @definition.DisplayName" aria-describedby="@validationErrorId">@(isImage ? "Change image" : "Change")</button>
                 <button type="button" class="setting-apply" aria-label="Apply changes to @definition.DisplayName" aria-describedby="@validationErrorId" hidden>Apply</button>
@@ -141,21 +123,18 @@
             {
                 <div class="image-setting">
                     <div class="image-card image-current" data-idle-image-card>
-                        @if (idleAsset is not null)
-                        {
-                            <img class="setting-image-preview" data-idle-image-preview src="@idleAsset.PreviewUrl" alt="Current image for @definition.DisplayName" />
-                            <div class="image-card-copy"><strong data-idle-image-file>@idleAsset.FileName</strong><span data-idle-image-message hidden></span></div>
-                        }
-                        else if (idleAssetMissing)
+                        @if (idleAsset is null)
                         {
                             <img class="setting-image-preview" data-idle-image-preview alt="Current image for @definition.DisplayName" hidden />
-                            <div class="image-card-copy"><strong data-idle-image-file hidden></strong><span class="setting-missing-asset" data-idle-image-message role="status">The configured uploaded image is missing.</span></div>
                         }
                         else
                         {
-                            <img class="setting-image-preview" data-idle-image-preview alt="Current image for @definition.DisplayName" hidden />
-                            <div class="image-card-copy"><strong data-idle-image-file hidden></strong><span data-idle-image-message>@(idleHasValue ? "No image configured." : "Not configured")</span></div>
+                            <img class="setting-image-preview" data-idle-image-preview src="@idleAsset.PreviewUrl" alt="Current image for @definition.DisplayName" />
                         }
+                        <div class="image-card-copy">
+                            <strong data-idle-image-file hidden="@(idleAsset is null)">@idleAsset?.FileName</strong>
+                            <span data-idle-image-message role="status" class="@(Model.StagedAssetMissing ? "setting-missing-asset" : null)" hidden="@(idleAsset is not null)">@(idleAsset is null ? presentation.Value : null)</span>
+                        </div>
                     </div>
                 </div>
             }
@@ -224,7 +203,7 @@
                                 <option value="" disabled selected="@string.IsNullOrEmpty(editorValue)">Choose a value</option>
                                 @foreach (var allowedValue in definition.AllowedValues ?? [])
                                 {
-                                    <option value="@allowedValue" selected="@string.Equals(editorValue, allowedValue, StringComparison.OrdinalIgnoreCase)">@Clc.PatronRegistration.Web.Models.SettingValuePresentation.FriendlyValue(definition, allowedValue)</option>
+                                    <option value="@allowedValue" selected="@string.Equals(editorValue, allowedValue, StringComparison.OrdinalIgnoreCase)">@SettingValuePresentation.FriendlyValue(definition, allowedValue)</option>
                                 }
                             </select>
                         }

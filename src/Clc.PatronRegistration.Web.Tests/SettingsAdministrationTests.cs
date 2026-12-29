@@ -805,8 +805,6 @@ public class SettingsAdministrationTests
         Assert.IsFalse(index.Contains("No shared draft", StringComparison.Ordinal));
         StringAssert.Contains(css, ".settings-search input[type=\"search\"]");
         Assert.IsFalse(css.Contains(".settings-search input {", StringComparison.Ordinal));
-        StringAssert.Contains(row, "Shared draft — use inherited value");
-        StringAssert.Contains(row, "data-image-idle-preview-url=");
         StringAssert.Contains(row, "definition.IsSensitive ? string.Empty");
         Assert.IsFalse(row.Contains("<details class=\"setting-row\" open=", StringComparison.Ordinal));
         Assert.IsFalse(row.Contains("tabindex=\"-1\"", StringComparison.Ordinal));
@@ -1911,11 +1909,7 @@ public class SettingsAdministrationTests
         StringAssert.Contains(partial, "<label class=\"visually-hidden\" for=\"@inputId\"");
         Assert.IsFalse(partial.Contains("setting-value-panel", StringComparison.Ordinal));
         StringAssert.Contains(partial, "class=\"setting-revert\"");
-        StringAssert.Contains(partial, "data-image-idle-file-name=");
-        StringAssert.Contains(partial, "data-image-idle-preview-url=");
-        StringAssert.Contains(partial, "data-image-idle-missing=");
         StringAssert.Contains(partial, "data-html-capable=");
-        StringAssert.Contains(partial, "title=\"@drawerSummary\">@drawerSummary");
         Assert.IsFalse(partial.Contains("Html.Raw", StringComparison.Ordinal));
         Assert.IsFalse(partial.Contains("setting-mode", StringComparison.Ordinal));
         Assert.IsFalse(partial.Contains("image-mode", StringComparison.Ordinal));
@@ -1936,10 +1930,6 @@ public class SettingsAdministrationTests
         StringAssert.Contains(partial, "aria-describedby=\"@validationErrorId\"");
         StringAssert.Contains(batch, "setting-validation-error");
         StringAssert.Contains(batch, "aria-describedby=\"@validationErrorId\"");
-        StringAssert.Contains(partial, "Model.HasInheritedValue");
-        StringAssert.Contains(batch, "Model.HasInheritedValue");
-        StringAssert.Contains(partial, "Model.InheritedSourceDescription");
-        StringAssert.Contains(batch, "Model.InheritedSourceDescription");
         StringAssert.Contains(css, "clip-path: inset(50%)");
         Assert.AreEqual(1, css.Split(".preview-tools-content", StringSplitOptions.None).Length - 1);
         Assert.AreEqual(1, css.Split(".preview-tools > summary", StringSplitOptions.None).Length - 1);
@@ -1953,45 +1943,12 @@ public class SettingsAdministrationTests
         StringAssert.Contains(partial, "class=\"setting-cancel\"");
         Assert.IsFalse(index.Contains("choose Inherit", StringComparison.OrdinalIgnoreCase));
         Assert.IsFalse(partial.Contains("class=\"edit-setting\"", StringComparison.Ordinal));
-        Assert.IsFalse(script.Contains("data-candidate-operation", StringComparison.Ordinal));
-        StringAssert.Contains(script, "function beginEdit()");
-        StringAssert.Contains(script, "function applyEdit()");
-        StringAssert.Contains(script, "function discardEdit()");
-        StringAssert.Contains(script, "function proposedState(row)");
-        StringAssert.Contains(script, "function baselineState(row)");
-        StringAssert.Contains(script, "const dirty = !sameState(row, state, baseline)");
-        StringAssert.Contains(script, "row.dataset.dirty = dirty.toString()");
-        StringAssert.Contains(script, "function initializeImageRow(row, settingsForm)");
-        StringAssert.Contains(script, "function initializeStandardRow(row, settingsForm)");
         StringAssert.Contains(script, "data.htmlPreviewTags");
         Assert.IsFalse(script.Contains("previewHtmlAllowedTags", StringComparison.Ordinal));
-        StringAssert.Contains(batch, "data-live-summary=\"@SettingReviewPresentation.Live(Model)\"");
         foreach (var row in new[] { partial, batch })
         {
-            StringAssert.Contains(row, "form=\"settings-form\" name=\"Changes.Index\"");
             StringAssert.Contains(row, "form=\"settings-form\" formaction=\"@Url.Action(\"RemoveDraftChange\"");
         }
-        StringAssert.Contains(script, "submitter?.dataset?.submitKind === \"draft\"");
-    }
-
-    [TestMethod]
-    public void InheritanceAndReviewMessages_DoNotExposeSensitiveValues()
-    {
-        var root = FindRepositoryRoot();
-        var partial = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/Views/Settings/_SettingRow.cshtml"));
-        var script = File.ReadAllText(Path.Combine(root, "src/Clc.PatronRegistration.Web/wwwroot/js/settings.js"));
-
-        Assert.IsFalse(partial.Contains("inheritance-message", StringComparison.Ordinal));
-        StringAssert.Contains(script, "row.dataset.sensitive === \"true\"");
-        StringAssert.Contains(script, "row.dataset.valueType === \"image\"");
-        StringAssert.Contains(script, "image-pending-file-name");
-        StringAssert.Contains(script, "Use inherited image");
-        StringAssert.Contains(partial, "data-image-inherited-missing=");
-        StringAssert.Contains(script, "Replacement entered");
-        StringAssert.Contains(script, "summary.textContent = text");
-        StringAssert.Contains(script, "compactSourcePreview");
-        StringAssert.Contains(script, "body.innerHTML");
-        Assert.IsFalse(script.Contains("image-undo-pending", StringComparison.Ordinal));
     }
 
     [TestMethod]

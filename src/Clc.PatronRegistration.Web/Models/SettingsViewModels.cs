@@ -101,34 +101,36 @@ public static class SettingValuePresentation
 
     public static SettingRowPresentation ForRow(SettingRowViewModel row)
     {
-        if (row.DraftOperation == DraftOperation.Upsert)
-        {
-            return new(SettingPresentationState.DraftChange, FriendlyValue(row.Definition, row.DraftValue, true),
-                "Shared draft", FriendlyValue(row.Definition, row.Resolution.EffectiveValue, row.Resolution.SourceOrganizationId.HasValue));
-        }
-        if (row.DraftOperation == DraftOperation.RemoveOverride)
-        {
-            return new(SettingPresentationState.DraftChange,
-                FriendlyValue(row.Definition, row.InheritedValue, row.HasInheritedValue),
-                "Shared draft — use inherited value",
-                FriendlyValue(row.Definition, row.InheritedValue, row.HasInheritedValue));
-        }
-        if (row.Resolution.OwnsOverride)
-        {
-            var value = FriendlyValue(row.Definition, row.Resolution.EffectiveValue, true);
-            return new(SettingPresentationState.Customized, value, "Customized here", value);
-        }
-        if (row.Resolution.SourceOrganizationId.HasValue)
-        {
-            var value = FriendlyValue(row.Definition, row.Resolution.EffectiveValue, true);
-            var source = string.IsNullOrWhiteSpace(row.InheritedSourceDescription) ? row.SourceDescription : row.InheritedSourceDescription;
-            if (string.IsNullOrWhiteSpace(source) || string.Equals(source, "No value is configured", StringComparison.Ordinal))
+        var resolution = row.Resolution;
+        var value = row.Definition.ValueType == SettingValueType.Image
+            ? row.StagedAsset?.FileName ?? (row.StagedAssetMissing ? "Image missing" : "Not configured")
+            : row.DraftOperation switch
             {
-                source = row.Resolution.SourceOrganizationType;
-            }
-            return new(SettingPresentationState.Inherited, value, $"Inherited from {source}", value);
+                DraftOperation.Upsert => FriendlyValue(row.Definition, row.DraftValue),
+                DraftOperation.RemoveOverride => FriendlyValue(row.Definition, row.InheritedValue, row.HasInheritedValue),
+                _ => FriendlyValue(row.Definition, resolution.EffectiveValue, resolution.SourceOrganizationId.HasValue)
+            };
+
+        if (row.DraftOperation.HasValue)
+        {
+            var status = row.DraftOperation == DraftOperation.RemoveOverride ? "Shared draft — use inherited value" : "Shared draft";
+            return new(SettingPresentationState.DraftChange, value, status);
         }
-        return new(SettingPresentationState.NotSet, "Not configured", "Not configured", "Not configured");
+        if (resolution.OwnsOverride)
+        {
+            return new(SettingPresentationState.Customized, value, "Customized here");
+        }
+        if (!resolution.SourceOrganizationId.HasValue)
+        {
+            return new(SettingPresentationState.NotSet, value, "Not configured");
+        }
+
+        var source = string.IsNullOrWhiteSpace(row.InheritedSourceDescription) ? row.SourceDescription : row.InheritedSourceDescription;
+        if (string.IsNullOrWhiteSpace(source) || string.Equals(source, "No value is configured", StringComparison.Ordinal))
+        {
+            source = resolution.SourceOrganizationType;
+        }
+        return new(SettingPresentationState.Inherited, value, $"Inherited from {source}");
     }
 
     public static string CompactPreview(string value)
@@ -145,8 +147,7 @@ public static class SettingValuePresentation
 }
 
 public enum SettingPresentationState { DraftChange, Customized, Inherited, NotSet }
-public sealed record SettingRowPresentation(SettingPresentationState State, string Value, string Status,
-    string CurrentValue);
+public sealed record SettingRowPresentation(SettingPresentationState State, string Value, string Status);
 
 public sealed record SettingAssetPresentation(int AssetId, string FileName, string PreviewUrl);
 

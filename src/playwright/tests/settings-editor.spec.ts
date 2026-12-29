@@ -416,6 +416,9 @@ test('image Change and Revert retain upload validation while previewing the inhe
     await expect(revertButton(row)).toBeVisible();
 
     const dialog = page.locator('#revert-confirm');
+    await expect(row.locator('.summary-value')).toHaveText('Unsaved: replacement.png');
+    await expect(row.locator('.summary-value')).toHaveAttribute('title', 'Unsaved: replacement.png');
+    await expect(row.locator('[data-idle-image-file]')).toHaveText('replacement.png');
     await revertButton(row).click();
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveAccessibleName('Revert to Main Library image?');
@@ -426,6 +429,7 @@ test('image Change and Revert retain upload validation while previewing the inhe
     await dialog.getByRole('button', { name: 'Use inherited image' }).click();
     await expect(row).toHaveAttribute('data-dirty', 'false');
     await expect(row.locator('[data-idle-image-file]')).toHaveText('library-header.png');
+    await expect(row.locator('.summary-value')).toHaveAttribute('title', 'library-header.png');
 });
 
 for (const [asset, expected] of [
@@ -450,6 +454,17 @@ for (const [asset, expected] of [
         }, asset);
         await revertButton(row).click();
         await page.locator('[data-revert-affirm]').click();
+        const summary = row.locator('.summary-value');
+        const target = asset === 'missing' ? 'Inherited image missing' : asset === 'present' ? 'library-header.png' : 'Remove customization';
+        await expect(summary).toHaveText('Unsaved: ' + target);
+        await expect(summary).toHaveAttribute('title', 'Unsaved: ' + target);
+        if (asset === 'present') {
+            await expect(row.locator('[data-idle-image-file]')).toHaveText(target);
+            await expect(row.locator('[data-idle-image-preview]')).toHaveAttribute('src', '/settings/assets/10');
+        } else {
+            await expect(row.locator('[data-idle-image-preview]')).toBeHidden();
+            await expect(row.locator('[data-idle-image-message]')).toHaveText(asset === 'missing' ? 'Inherited image missing' : 'Not configured');
+        }
         const proposed = page.locator('#save-confirm tbody .review-pending-column');
         await page.locator('[data-review-pending]').press('Enter');
         await expect(proposed).toHaveText(expected);
@@ -465,6 +480,10 @@ for (const [asset, expected] of [
             ...settingsFields, 'Changes.Index': 'setting-27', 'Changes[setting-27].Key': 'custom_header_image',
             'Changes[setting-27].Operation': 'RemoveOverride', 'Changes[setting-27].Value': ''
         })]);
+        await discardChanges(page, 1);
+        await expect(summary).toHaveText('custom-header.png');
+        await expect(summary).toHaveAttribute('title', 'custom-header.png');
+        await expect(row.locator('[data-idle-image-file]')).toHaveText('custom-header.png');
     });
 }
 
@@ -1744,12 +1763,15 @@ test('image Cancel returns focus to a visible control before and after selection
     await page.route('**/settings/assets/upload', route => route.fulfill({ json: { assetId: 42 } }));
     await row.locator('.image-file').setInputFiles({ name: 'first.png', mimeType: 'image/png', buffer: Buffer.from('png') });
     await expect(row.locator('.image-upload-status')).toContainText('ready');
+    await expectUnsavedWarning(page, 0);
     await cancelButton(row).click();
     await page.locator('[data-edit-cancel-keep]').click();
     await expect(choose).toBeFocused();
     await cancelButton(row).click();
     await page.locator('[data-edit-cancel-discard]').click();
     await expect(changeButton(row)).toBeFocused();
+    await expect(row.locator('.summary-value')).toHaveAttribute('title', 'library-header.png');
+    await expect(row.locator('[data-idle-image-file]')).toHaveText('library-header.png');
     await expect(dirtyRows(page)).toHaveCount(0);
 });
 

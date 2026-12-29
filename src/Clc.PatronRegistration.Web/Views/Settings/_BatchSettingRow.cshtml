@@ -5,32 +5,17 @@
     var resolution = Model.Resolution;
     var token = Model.Token;
     var isRequired = definition.Group == SettingGroup.Require;
-    var baselineOperation = Model.DraftOperation switch
-    {
-        DraftOperation.Upsert => "Upsert",
-        DraftOperation.RemoveOverride => "RemoveOverride",
-        _ => resolution.OwnsOverride ? "Upsert" : "RemoveOverride"
-    };
-    var baselineMode = baselineOperation == "Upsert" ? "customize" : "inherit";
+    var baselineOperation = Model.DraftOperation ?? (resolution.OwnsOverride ? DraftOperation.Upsert : DraftOperation.RemoveOverride);
+    var baselineMode = baselineOperation == DraftOperation.Upsert ? "customize" : "inherit";
     var customValue = Model.DraftOperation == DraftOperation.Upsert ? Model.DraftValue : resolution.OwnsOverride ? resolution.CurrentOverrideValue : null;
     var inheritedValue = Model.HasInheritedValue ? Model.InheritedValue : null;
     var editorValue = Clc.PatronRegistration.Web.Models.SettingEditorDefaults.ValueFor(definition, baselineMode == "customize" ? customValue : inheritedValue);
-    var idleValue = baselineMode == "customize" ? customValue : inheritedValue;
-    var idleHasValue = baselineMode == "customize" ? customValue is not null : Model.HasInheritedValue;
-    var idleText = SettingValuePresentation.FriendlyValue(definition, idleValue, idleHasValue);
-    var searchText = $"{definition.DisplayName} {definition.Key} {definition.Description} {idleText}".ToLowerInvariant();
+    var presentation = SettingValuePresentation.ForRow(Model);
+    var searchText = $"{definition.DisplayName} {definition.Key} {definition.Description} {presentation.Value}".ToLowerInvariant();
     var validationError = Model.ValidationError;
     var validationErrorId = string.IsNullOrWhiteSpace(validationError) ? null : $"{token}-validation-error";
     var inheritedSource = Model.InheritedSourceDescription ?? Model.SourceDescription;
     var inheritedSourceLabel = string.IsNullOrWhiteSpace(inheritedSource) ? "inherited" : inheritedSource;
-    var rowStatus = Model.DraftOperation switch
-    {
-        DraftOperation.RemoveOverride => "Shared draft — use inherited value",
-        DraftOperation.Upsert => "Shared draft",
-        _ when baselineMode == "customize" => "Customized here",
-        _ when Model.HasInheritedValue => $"Inherited from {inheritedSourceLabel}",
-        _ => "Not configured"
-    };
     var revertLabel = Model.HasInheritedValue ? $"Revert to {inheritedSourceLabel} value…" : "Remove customization…";
 }
 <tr class="setting-row batch-setting-row"
@@ -42,7 +27,7 @@
     data-batch-required="@isRequired.ToString().ToLowerInvariant()"
     data-draft-change="@Model.DraftOperation.HasValue.ToString().ToLowerInvariant()"
     data-value-type="@definition.ValueType.ToString().ToLowerInvariant()"
-    data-presentation-state="@(Model.DraftOperation.HasValue ? "draftchange" : baselineMode == "customize" ? "customized" : resolution.SourceOrganizationId.HasValue ? "inherited" : "notset")"
+    data-presentation-state="@presentation.State.ToString().ToLowerInvariant()"
     data-live-state="@(resolution.OwnsOverride ? "customized" : resolution.SourceOrganizationId.HasValue ? "inherited" : "notset")"
     data-live-summary="@SettingReviewPresentation.Live(Model)"
     data-inherited-summary="@SettingValuePresentation.FriendlyValue(definition, Model.InheritedValue, Model.HasInheritedValue)"
@@ -59,7 +44,7 @@
         }
         <div class="setting-value-header">
             <strong>Value</strong>
-            <span class="setting-scope-status">@rowStatus</span>
+            <span class="setting-scope-status">@presentation.Status</span>
             <div class="setting-scope-actions">
                 <button type="button" class="setting-change" aria-label="Change @definition.DisplayName" aria-describedby="@validationErrorId">Change</button>
                 <button type="button" class="setting-apply" aria-label="Apply changes to @definition.DisplayName" hidden>Apply</button>
@@ -71,7 +56,7 @@
         <input class="change-key" type="hidden" form="settings-form" name="Changes[@token].Key" value="@definition.Key" disabled />
         <input class="operation" type="hidden" form="settings-form" name="Changes[@token].Operation" value="@baselineOperation" disabled />
         <input class="setting-value-binding" type="hidden" form="settings-form" name="Changes[@token].Value" value="@editorValue" disabled />
-        <div class="setting-value-surface" data-idle-surface><div class="setting-idle-value" data-idle-text>@idleText</div></div>
+        <div class="setting-value-surface" data-idle-surface><div class="setting-idle-value" data-idle-text>@presentation.Value</div></div>
         <div class="setting-value-surface" data-editor-surface hidden>
             @if (isRequired)
             {
