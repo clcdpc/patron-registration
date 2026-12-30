@@ -13,47 +13,36 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       commit_sha: ${{ steps.resolve.outputs.commit_sha }}
-      release_tag: ${{ steps.resolve.outputs.release_tag }}
     steps:
       - name: Check out event object
-        uses: actions/checkout@v4
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check out the reviewed toolkit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: clcdpc/clc-deployment
+          ref: a981e65ca4c9791a372d33523b3138974541c8f6
+          path: machinery
+          persist-credentials: false
+      - name: Require a new protected release tag supported by the toolkit
+        shell: pwsh
+        env:
+          NEW_PROTECTED_TAG: ${{ github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected }}
+        run: |
+          if ($env:NEW_PROTECTED_TAG -ne 'true') { throw 'Release validation requires a new protected tag.' }
+          . ./machinery/tools/release/Workflow.Common.ps1
+          $null = Get-ClcApplicationTag $env:GITHUB_REF_NAME
+
       - name: Resolve release tag and verify current identity
         id: resolve
         shell: bash
-        env:
-          EVENT_SHA: ${{ github.sha }}
-          EVENT_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-
-          if [[ ! "$EVENT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Release tag must use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
-            exit 1
-          fi
-
-          event_commit="$(git rev-parse "${EVENT_SHA}^{commit}")"
-          git fetch --force --no-tags origin \
-            "refs/tags/${EVENT_TAG}:refs/remotes/origin/release-tag-check"
-          current_tag_commit="$(git rev-parse "refs/remotes/origin/release-tag-check^{commit}")"
-          if [[ "$event_commit" != "$current_tag_commit" ]]; then
-            echo "The release tag does not resolve to the event commit."
-            exit 1
-          fi
-
-          git fetch --prune origin "+refs/heads/master:refs/remotes/origin/master"
-          if ! git merge-base --is-ancestor "$event_commit" refs/remotes/origin/master; then
-            echo "The tagged commit is not in the current origin/master history."
-            exit 1
-          fi
-
-          {
-            echo "commit_sha=$event_commit"
-            echo "release_tag=$EVENT_TAG"
-          } >> "$GITHUB_OUTPUT"
+          bash .github/scripts/check-release-source.sh
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   deterministic:
     needs: resolve_release
@@ -72,6 +61,8 @@ jobs:
       cancel-in-progress: false
     environment:
       name: live-development-tests
+    outputs:
+      confirmed: ${{ steps.evidence.outputs.confirmed }}
     steps:
       - name: Check out exact tagged commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -85,29 +76,21 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Revalidate release tag and master ancestry before live mutation
+      - name: Prepare the locked live test and a fresh result path
         shell: bash
-        env:
-          RELEASE_TAG: ${{ needs.resolve_release.outputs.release_tag }}
-          EXPECTED_COMMIT_SHA: ${{ needs.resolve_release.outputs.commit_sha }}
         run: |
           set -euo pipefail
+          node --version
+          dotnet restore src/Clc.PatronRegistration.Web.Tests/Clc.PatronRegistration.Tests.csproj --locked-mode
+          result_dir="$(mktemp -d "$RUNNER_TEMP/live.XXXXXXXX")"
+          echo "PATRON_REGISTRATION_LIVE_MANIFEST=$result_dir/result.json" >> "$GITHUB_ENV"
 
-          git fetch --force --no-tags origin \
-            "refs/tags/${RELEASE_TAG}:refs/remotes/origin/live-release-tag-check"
-          current_tag_commit="$(git rev-parse "refs/remotes/origin/live-release-tag-check^{commit}")"
-          if [[ "$EXPECTED_COMMIT_SHA" != "$current_tag_commit" ]]; then
-            echo "The release tag changed after deterministic validation; refusing live mutation."
-            exit 1
-          fi
-
-          git fetch --prune origin "+refs/heads/master:refs/remotes/origin/master"
-          if ! git merge-base --is-ancestor "$EXPECTED_COMMIT_SHA" refs/remotes/origin/master; then
-            echo "The release commit is no longer in the current origin/master history."
-            exit 1
-          fi
+      - name: Revalidate release tag and master ancestry before live mutation
+        shell: bash
+        run: bash .github/scripts/check-release-source.sh
 
       - name: Run serial DEVELOPMENT smoke test
+        id: smoke
         shell: bash
         env:
           PATRON_REGISTRATION_LIVE_TESTS: 'true'
@@ -119,16 +102,20 @@ jobs:
           PATRON_REGISTRATION_PAPI_PATRON_CODE_ID: ${{ vars.PATRON_REGISTRATION_PAPI_PATRON_CODE_ID }}
           PATRON_REGISTRATION_PAPI_LOGON_USER_ID: ${{ vars.PATRON_REGISTRATION_PAPI_LOGON_USER_ID }}
           PATRON_REGISTRATION_LIVE_COMMIT_SHA: ${{ needs.resolve_release.outputs.commit_sha }}
-          PATRON_REGISTRATION_LIVE_MANIFEST: ${{ runner.temp }}/patron-registration-live-result.json
-        run: ./test.sh --live-development
+        run: ./test.sh --live-development --no-restore
+
+      - name: Require a confirmed result for this tag and commit
+        id: evidence
+        if: ${{ always() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        run: node .github/scripts/check-live-result.mjs
 
       - name: Publish safe live result
-        if: always()
+        if: ${{ always() && steps.evidence.outputs.safe == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        continue-on-error: true
         with:
           name: patron-registration-live-result
-          path: ${{ runner.temp }}/patron-registration-live-result.json
+          path: ${{ env.PATRON_REGISTRATION_LIVE_MANIFEST }}.public.json
+          if-no-files-found: error
 
   release-validation-result:
     name: Release validation result
@@ -141,7 +128,10 @@ jobs:
       - name: Require successful first-attempt release validation
         shell: bash
         env:
-          RELEASE_VALIDATION_PASSED: ${{ github.run_attempt == 1 && needs.resolve_release.result == 'success' && needs.deterministic.result == 'success' && needs.live-development.result == 'success' }}
+          RELEASE_VALIDATION_PASSED: >-
+            ${{ github.run_attempt == 1 && needs.resolve_release.result == 'success' &&
+                needs.deterministic.result == 'success' && needs.live-development.result == 'success' &&
+                needs.live-development.outputs.confirmed == 'true' }}
         run: |
           set -euo pipefail
           if [[ "$RELEASE_VALIDATION_PASSED" != "true" ]]; then
@@ -149,3 +139,86 @@ jobs:
             exit 1
           fi
           echo "Release validation completed successfully on the first attempt."
+
+  package:
+    needs: release-validation-result
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      producer-run-id: ${{ steps.package.outputs.producer_run_id }}
+      producer-run-attempt: ${{ steps.package.outputs.producer_run_attempt }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the reviewed toolkit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: clcdpc/clc-deployment
+          ref: a981e65ca4c9791a372d33523b3138974541c8f6
+          path: machinery
+          persist-credentials: false
+      - name: Provision the pinned SDK and verification tools
+        shell: pwsh
+        run: |
+          . ./machinery/tools/HostedScratch.ps1
+          $work = New-ClcHostedScratchDirectory
+          $tools = Join-Path $work 'tools'
+          $sdk = & ./machinery/tools/Initialize-VerificationTools.ps1 -DestinationRoot $tools -Sdk -Actionlint
+          "CLC_WORK=$work" >> $env:GITHUB_ENV
+          "CLC_DOTNET=$($sdk.dotnetPath)" >> $env:GITHUB_ENV
+          (Join-Path $tools 'powershell') >> $env:GITHUB_PATH
+      - name: Qualify the locked win-x64 publish
+        id: verify
+        shell: pwsh
+        run: |
+          & ./.github/scripts/Build-QualifiedApplication.ps1 -Reference $env:GITHUB_REF_NAME -SourceCommit $env:GITHUB_SHA `
+            -Repository $env:GITHUB_REPOSITORY -ToolkitRoot (Join-Path $PWD 'machinery') -ToolsRoot (Join-Path $env:CLC_WORK 'tools') `
+            -DotnetPath $env:CLC_DOTNET -OutputDirectory (Join-Path $env:CLC_WORK 'qualification')
+      - name: Recheck tag and master before packaging
+        shell: bash
+        run: bash .github/scripts/check-release-source.sh
+      - name: Package the verified application unchanged
+        id: package
+        shell: pwsh
+        env:
+          CLC_ALLOW_UNPROTECTED_PRIVATE_REPOSITORY_ID: ${{ vars.CLC_ALLOW_UNPROTECTED_PRIVATE_REPOSITORY_ID }}
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ steps.verify.outputs.publish }}
+          SDK: ${{ steps.verify.outputs.sdk }}
+          ENTRY: ${{ steps.verify.outputs.entry }}
+          LOCK_SHA256: ${{ steps.verify.outputs.lock_sha256 }}
+          INVENTORY: ${{ steps.verify.outputs.inventory }}
+        run: |
+          $package = & ./machinery/tools/release/New-ClcApplicationPackage.ps1 `
+            -ConfigurationPath (Join-Path $PWD '.clc/release.json') -SourceRoot $PWD.Path `
+            -Reference $env:GITHUB_REF_NAME -SourceCommit $env:GITHUB_SHA -SharedSourceCommit (git -C machinery rev-parse HEAD) `
+            -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT -QualifiedPublishRoot $env:PUBLISH `
+            -SdkVersion $env:SDK -ApplicationEntryPoint $env:ENTRY -DependencyLockSha256 $env:LOCK_SHA256 `
+            -OutputDirectory (Join-Path $env:CLC_WORK 'package')
+          if (!$env:INVENTORY -or $package.inventorySha256 -cne $env:INVENTORY) { throw 'Verified application files changed.' }
+      - id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ steps.package.outputs.artifact_path }}/release.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  publication:
+    needs: package
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: clcdpc/clc-deployment/.github/workflows/application-release.yml@a981e65ca4c9791a372d33523b3138974541c8f6
+    with:
+      reference: ${{ github.ref_name }}
+      source-commit: ${{ github.sha }}
+      producer-run-id: ${{ fromJSON(needs.package.outputs.producer-run-id) }}
+      producer-run-attempt: ${{ fromJSON(needs.package.outputs.producer-run-attempt) }}
+      artifact-id: ${{ fromJSON(needs.package.outputs.artifact-id) }}

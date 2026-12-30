@@ -4,7 +4,6 @@ using Clc.PatronRegistration.Security;
 using Clc.Polaris.Api.Models;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
@@ -14,7 +13,6 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.TagHelpers;
 using Microsoft.AspNetCore.Razor.TagHelpers;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
 using System;
@@ -35,16 +33,6 @@ namespace Clc.PatronRegistration
     {
         public static T ResolveWith<T>(this IServiceProvider provider, params object[] parameters) where T : class =>
             ActivatorUtilities.CreateInstance<T>(provider, parameters);
-
-        public static WebApplicationBuilder AddClcConfigFolder(this WebApplicationBuilder builder)
-        {
-            builder.Configuration.SetBasePath(Directory.GetCurrentDirectory())
-                .AddJsonFile("Config\\settings.json", false, true)
-                .AddJsonFile($"Config\\settings.{Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")}.json", false, true)
-                .AddEnvironmentVariables();
-
-            return builder;
-        }
 
         private static readonly string[] publicWebBrowserUserAgentIndicators = ["pwb", "sitekiosk"];
 

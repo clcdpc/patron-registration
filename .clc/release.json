@@ -1,0 +1,15 @@
+{
+  "contractVersion": 4,
+  "applicationId": "patron-registration",
+  "repository": "clcdpc/patron-registration",
+  "devRuntimeEnvironment": "Production",
+  "project": "src/Clc.PatronRegistration.Web/Clc.PatronRegistration.Web.csproj",
+  "testProject": "src/Clc.PatronRegistration.Web.Tests/Clc.PatronRegistration.Tests.csproj",
+  "orchestration": {
+    "sharedRevision": "a981e65ca4c9791a372d33523b3138974541c8f6"
+  },
+  "producer": {
+    "workflowPath": ".github/workflows/release-validation.yml",
+    "job": "package"
+  }
+}

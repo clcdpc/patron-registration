@@ -35,6 +35,9 @@ jobs:
         with:
           node-version: 20.x
 
+      - name: Restore the reviewed dependency graph
+        run: dotnet restore src/Clc.PatronRegistration.sln --locked-mode
+
       - name: Install settings browser-test dependencies
         working-directory: src/playwright
         run: npm ci
@@ -103,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATRON_REGISTRATION_TEST_SQL_CONNECTION_STRING="Server=127.0.0.1,1433;Initial Catalog=master;User ID=sa;Password=${PATRON_REGISTRATION_SQL_PASSWORD};Encrypt=False;TrustServerCertificate=True;Connect Timeout=10;"
-          dotnet test src/Clc.PatronRegistration.Web.Tests/Clc.PatronRegistration.Tests.csproj \
+          dotnet test src/Clc.PatronRegistration.Web.Tests/Clc.PatronRegistration.Tests.csproj --no-restore \
             --filter "FullyQualifiedName~DatabaseConvergenceIntegrationTests" \
             --logger "console;verbosity=normal"
 
@@ -112,7 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATRON_REGISTRATION_TEST_SQL_CONNECTION_STRING="Server=127.0.0.1,1433;Initial Catalog=master;User ID=sa;Password=${PATRON_REGISTRATION_SQL_PASSWORD};Encrypt=False;TrustServerCertificate=True;Connect Timeout=10;"
-          ./test.sh --logger "console;verbosity=normal" 2>&1 | tee "$RUNNER_TEMP/patron-registration-test.log"
+          ./test.sh --no-restore --logger "console;verbosity=normal" 2>&1 | tee "$RUNNER_TEMP/patron-registration-test.log"
 
       - name: Verify no tests were skipped
         shell: bash

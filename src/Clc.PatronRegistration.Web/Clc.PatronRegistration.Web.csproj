@@ -4,9 +4,15 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <ClcApplicationId>patron-registration</ClcApplicationId>
+    <ClcBindReleaseTarget>true</ClcBindReleaseTarget>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Config/**;config/**;wwwroot/custom/image/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Update="appsettings*.json;.config/**;Properties/**" CopyToPublishDirectory="Never" />
+    <PackageReference Include="Clc.Configuration" Version="[0.1.0-beta.7]" />
+    <PackageReference Include="Clc.Deployment.AspNetCore" Version="[0.1.0-beta.23]" />
     <PackageReference Include="Clc.Melissa.Api" Version="1.0.3" />
     <PackageReference Include="Clc.Polaris.Api" Version="3.1.0-alpha" />
     <PackageReference Include="Clc.Postmark.Api" Version="1.0.2" />

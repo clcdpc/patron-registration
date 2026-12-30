@@ -18,8 +18,10 @@ point and requires `PATRON_REGISTRATION_LIVE_TESTS=true`.
 
 ## DEVELOPMENT smoke validation
 
-The version-tag workflow resolves the exact tag commit, checks that the tag
-still points to that commit, requires the commit to be in current `master`,
+The [version-tag workflow](.github/workflows/release-validation.yml) admits
+new protected DEV, stable, beta and RC tags recognized by the pinned toolkit.
+It resolves the exact tag commit, checks that the tag still points to that
+commit, requires the commit to be in current `master` for **every channel**,
 runs deterministic CI, and then waits for the protected
 `live-development-tests` Environment. Immediately before mutation it repeats
 only the tag-resolution and `master`-ancestry checks needed for a realistic
@@ -57,10 +59,22 @@ locate and clean up a synthetic DEVELOPMENT record through the approved
 internal process before any recovery action. Do not rerun a possibly-created
 attempt.
 
-An ordinary GitHub Actions rerun has `github.run_attempt > 1`; the mutating job
-is skipped before its runner, Environment, or secrets are selected, and the
-final result job fails the workflow. Live runs use a dedicated concurrency
-group, `DoNotParallelize`, a dedicated runner label, and a 30-minute timeout.
+Each attempt uses a fresh result location. The workflow checks the five
+public fields against the tag and commit before uploading safe evidence.
+Only `ConfirmedCreated` **and** a passing smoke test can qualify. A missing
+result, skipped test, failed upload or failed finalization blocks release.
+Investigate even if the evidence upload failed.
+
+On a full Actions rerun (`github.run_attempt > 1`) the mutating job is skipped
+before its runner, Environment or secrets are selected. The validation result
+then fails. Live runs use a dedicated concurrency group, `DoNotParallelize`,
+a dedicated runner label and a 30-minute timeout.
+
+The producer depends on the successful first-attempt validation result.
+Only the producer can feed [publication and managed IIS deployment](DEPLOYMENT.md#release-and-recovery).
+Retry a downstream failure by selecting only that failed job after checking
+its evidence. Never repeat the live gate, move a tag or create a replacement
+tag to retry a possible creation.
 
 ## Repository and GitHub policy
 
@@ -76,7 +90,8 @@ verify:
    where appropriate;
 5. DEVELOPMENT-only secrets and variables in that Environment; and
 6. a dedicated, restricted self-hosted runner group available only to the
-   approved live workflow.
+   approved live workflow, with label `patron-registration-live-development`,
+   Bash, Git, Node.js 20 or later and .NET 10.
 
 If these controls cannot be established, leave the live job disabled or
 unusable. The workflow may verify what tag and commit it is testing, but it

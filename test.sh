@@ -53,6 +53,7 @@ if [[ "$user_filter" == *LiveDevelopment* ]]; then
 fi
 
 node --check src/Clc.PatronRegistration.Web/wwwroot/js/settings.js
+node --test .github/scripts/check-live-result.test.mjs
 node --test src/Clc.PatronRegistration.Web.Tests/JavaScript/settings-editor.test.mjs
 node --test src/Clc.PatronRegistration.Web.Tests/JavaScript/age-block.test.mjs
 node --test src/Clc.PatronRegistration.Web.Tests/JavaScript/registration-branch-switch.test.mjs

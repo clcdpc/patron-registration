@@ -2,7 +2,7 @@
 
 `school_info_format`, `hide_gender`, `na_gender_text`, and `kiosk_registration_header` are intentionally backend/compatibility-only for this version. They remain on `ISettingProvider` and are still resolved by `DbSettingProvider` so existing rows continue to work, but they are not in the administration catalog or mutation allowlist. `kiosk_registration_header` has no current registration-page consumer. Existing setting-type and value rows are retained unchanged; enabling or changing these behaviors requires backend setup outside this interface.
 
-The MVC administration interface is rooted at `/settings`. It uses the existing Dapper and `RegistrationFormSettings` architecture; it does not use EF Core or run database deployment at startup.
+The MVC administration interface is rooted at `/settings`. It uses the existing Dapper and `RegistrationFormSettings` architecture; it does not use EF Core or run database deployment at startup. See [managed deployment](DEPLOYMENT.md) for the external configuration, persistent keys, database ordering and IIS recovery procedure.
 
 ## Authorization and scope
 
