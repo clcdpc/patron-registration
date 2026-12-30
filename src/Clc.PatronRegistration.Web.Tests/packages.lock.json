@@ -120,8 +120,8 @@
       },
       "Clc.Deployment.AspNetCore": {
         "type": "Transitive",
-        "resolved": "0.1.0-beta.21",
-        "contentHash": "4u6vpj+YK0lTeTleGqKbrKqT4hq1Yw4YIl+o9v2j/DJGM7LLb7WuQsK/OVaHqQMu0cBYLG10RtjT3hXv9/dazw=="
+        "resolved": "0.1.0-beta.23",
+        "contentHash": "UEft+IDMIrpzrQBbyFwknBKHd2xaxCAkJmJS8sAF3ydUkljZ30BKn8hrE/EJJQeJJ/FaisbAIQX5GQhm9jMPJA=="
       },
       "Clc.Melissa.Api": {
         "type": "Transitive",
@@ -727,7 +727,7 @@
         "type": "Project",
         "dependencies": {
           "Clc.Configuration": "[0.1.0-beta.7, 0.1.0-beta.7]",
-          "Clc.Deployment.AspNetCore": "[0.1.0-beta.21, 0.1.0-beta.21]",
+          "Clc.Deployment.AspNetCore": "[0.1.0-beta.23, 0.1.0-beta.23]",
           "Clc.Melissa.Api": "[1.0.3, )",
           "Clc.PatronRegistration": "[1.0.0, )",
           "Clc.Polaris.Api": "[3.1.0-alpha, )",
