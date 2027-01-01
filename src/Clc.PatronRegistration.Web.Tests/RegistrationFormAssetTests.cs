@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using Clc.PatronRegistration.Administration;
 using Clc.PatronRegistration.Configuration;
@@ -9,8 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Moq;
 using Clc.Polaris.Api.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
+using SkiaSharp;
 
 namespace Clc.PatronRegistration.Tests;
 
@@ -50,11 +50,24 @@ public sealed class RegistrationFormAssetTests
     }
 
     [TestMethod]
+    public void UploadValidation_RejectsIncompleteJpegEvenWithReadableDimensions()
+    {
+        var truncated = TestImageData.Create("image/jpeg")[..^4];
+        using var data = SKData.CreateCopy(truncated);
+        using var codec = SKCodec.Create(data);
+        Assert.AreEqual(1, codec.Info.Width);
+        Assert.IsFalse(RegistrationFormAssetUploadValidation.TryValidate(
+            "image/jpeg", truncated, "partial.jpg", out _, out var error));
+        StringAssert.Contains(error, "complete");
+    }
+
+    [TestMethod]
     public void UploadValidation_RejectsAnimatedWebpBeforeDecodingAllFrames()
     {
         var animated = TestImageData.CreateAnimatedWebp();
-        using var decoded = Image.Load(animated);
-        Assert.IsTrue(decoded.Frames.Count > 1, $"Test fixture decoded {decoded.Frames.Count} frame(s).");
+        using var data = SKData.CreateCopy(animated);
+        using var codec = SKCodec.Create(data);
+        Assert.AreEqual(2, codec.FrameCount);
 
         Assert.IsFalse(RegistrationFormAssetUploadValidation.TryValidate(
             "image/webp", animated, "animated.webp", out _, out var error));
@@ -68,9 +81,10 @@ public sealed class RegistrationFormAssetTests
         // changed to the exact pixel budget so the old MaxFrames=2 load would
         // allocate two near-limit canvases before observing Frames.Count > 1.
         var animated = TestImageData.CreateAnimatedWebpWithCanvas(5_000, 5_000);
-        var information = Image.Identify(new DecoderOptions { MaxFrames = 2 }, animated);
+        using var data = SKData.CreateCopy(animated);
+        using var codec = SKCodec.Create(data);
+        var information = codec.Info;
 
-        Assert.IsNotNull(information);
         Assert.AreEqual(5_000, information.Width);
         Assert.AreEqual(5_000, information.Height);
         Assert.IsFalse(RegistrationFormAssetUploadValidation.TryValidate(
@@ -82,9 +96,9 @@ public sealed class RegistrationFormAssetTests
     public void UploadValidation_RejectsWebpWithVp8xExtentThatHidesPhysicalAnimationChunks()
     {
         var crafted = TestImageData.CreateAnimatedWebpWithOversizedVp8x();
-        using var decoded = Image.Load(crafted);
-        Assert.IsTrue(decoded.Frames.Count > 1,
-            $"ImageSharp did not interpret the physical ANIM/ANMF chunks as animation ({decoded.Frames.Count} frame(s)).");
+        Assert.IsTrue(crafted.AsSpan().IndexOf("ANIM"u8) > 0);
+        Assert.IsTrue(crafted.AsSpan().IndexOf("ANMF"u8) > 0);
+        Assert.AreEqual((uint)crafted.Length - 20, BinaryPrimitives.ReadUInt32LittleEndian(crafted.AsSpan(16)));
 
         Assert.IsFalse(RegistrationFormAssetUploadValidation.TryValidate(
             "image/webp", crafted, "malformed-animated.webp", out _, out _));
@@ -103,8 +117,11 @@ public sealed class RegistrationFormAssetTests
     public void UploadValidation_RejectsAnimatedPngBeforeFullDecode()
     {
         var animated = TestImageData.CreateAnimatedPng();
-        using var decoded = Image.Load(animated);
-        Assert.IsTrue(decoded.Frames.Count > 1, $"Test fixture decoded {decoded.Frames.Count} frame(s).");
+        // Some decoders show only the default frame. Check the APNG frame count directly.
+        var control = animated.AsSpan().IndexOf("acTL"u8);
+        Assert.IsTrue(control > 0);
+        Assert.AreEqual(2u, BinaryPrimitives.ReadUInt32BigEndian(animated.AsSpan(control + 4)));
+        Assert.IsTrue(animated.AsSpan().IndexOf("fdAT"u8) > control);
 
         Assert.IsFalse(RegistrationFormAssetUploadValidation.TryValidate(
             "image/png", animated, "animated.png", out _, out var error));
