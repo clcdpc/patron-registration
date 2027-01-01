@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 using Clc.PatronRegistration.Validators;
 using Clc.PatronRegistration.Configuration;
-using NLog;
 using Clc.Rest;
 using Clc.Melissa.Models;
 

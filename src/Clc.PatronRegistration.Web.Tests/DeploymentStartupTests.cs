@@ -4,6 +4,7 @@ using System.Text.Json;
 using Clc.Configuration;
 using Clc.Configuration.Testing;
 using Clc.Deployment.AspNetCore;
+using Clc.Logging;
 using Clc.PatronRegistration.Configuration;
 using Clc.PatronRegistration.Data;
 using Clc.PatronRegistration.Helpers;
@@ -19,6 +20,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 
@@ -120,6 +122,102 @@ public sealed class DeploymentStartupTests
         Assert.IsFalse(app.Lifetime.ApplicationStarted.IsCancellationRequested);
     }
 
+    [TestMethod]
+    public void PreflightBindsFileOnlySettingsWithoutProvidersAndHonorsPreviewLifetime()
+    {
+        var configuration = new ConfigurationManager();
+        configuration.AddClcConfigurationForTesting(new Dictionary<string, string>
+        {
+            ["db_hostname"] = "db.test", ["db_name"] = "registration",
+            ["Clc:Database:Hostname"] = "membership.test", ["Clc:ApplicationName"] = "Test",
+            ["AzureAd:ClientId"] = "test-application", ["Papi:Hostname"] = "https://papi.test",
+            ["Papi:AccessId"] = "fixture", ["Papi:AccessKey"] = "dummy",
+            ["ForceKioskModeLocally"] = "true", ["CorsAllowedOrigins:0"] = "https://library.test"
+        });
+
+        Assert.IsNull(Program.ReadSettings(configuration, out var settings));
+        Assert.IsTrue(settings.ForceKioskModeLocally);
+        Assert.AreEqual("fixture", settings.Papi.AccessId);
+        Assert.AreEqual("https://library.test", settings.CorsAllowedOrigins.Single());
+        configuration["SettingsAdministration:PreviewLinkLifetimeHours"] = "169";
+        Assert.AreEqual("SettingsAdministration.InvalidPreviewLifetime", Program.ReadSettings(configuration, out _));
+        configuration["SettingsAdministration:PreviewLinkLifetimeHours"] = "private-invalid";
+        Assert.AreEqual("Registration.InvalidSettings", Program.ReadSettings(configuration, out _));
+        configuration["Papi:AccessKey"] = " ";
+        Assert.AreEqual("Papi.AccessKey.Required", Program.ReadSettings(configuration, out _));
+        configuration["Papi:AccessKey"] = "REPLACE_ME";
+        Assert.AreEqual("Configuration.UnreplacedPlaceholder", Program.ReadSettings(configuration, out _));
+    }
+
+    [TestMethod]
+    public async Task DailyFileKeepsSafeRegistrationDiagnosticsWithoutPreviewPathsOrProviderErrors()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.Configuration.AddClcConfigurationForTesting(new Dictionary<string, string>());
+            builder.Logging.ClearProviders();
+            using (var logging = ClcLogging.CreateForDirectory(root.FullName, Program.ConfigureLogging))
+            {
+                builder.AddClcLogging(logging);
+                await using var app = builder.Build();
+                var factory = app.Services.GetRequiredService<ILoggerFactory>();
+                factory.CreateLogger<Registration>().LogTrace("PAPI error code {Code}", -55);
+                factory.CreateLogger<SettingsCacheInvalidator>().LogError(new InvalidOperationException("private-provider-body"), "Cache failure");
+                factory.CreateLogger("Microsoft.AspNetCore.Hosting.Diagnostics").LogError(new EventId(77), "GET /preview/private-token");
+            }
+
+            var file = Directory.GetFiles(Path.Combine(root.FullName, "Logs"), "????-??-??.log").Single();
+            var text = File.ReadAllText(file);
+            StringAssert.Contains(text, "|TRACE|Clc.PatronRegistration.Registration|PAPI error code -55|");
+            StringAssert.Contains(text, "|Cache failure|InvalidOperationException");
+            StringAssert.Contains(text, "|Event 77|");
+            Assert.IsFalse(text.Contains("private-"));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void ExistingWindowsKeysAndDiscriminatorSurviveTheDirectoryChange()
+    {
+        var services = new ServiceCollection();
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var keys = Path.Combine(root.FullName, "Keys");
+            Program.ConfigureDataProtection(services, keys);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.AreEqual(0, services.Count);
+                return;
+            }
+
+            // Use only a disposable key ring created under the pre-migration settings.
+            var original = root.CreateSubdirectory("flat");
+            var oldProvider = DataProtectionProvider.Create(original, builder =>
+                builder.SetApplicationName("clc-patron-registration").ProtectKeysWithDpapi(protectToLocalMachine: true));
+            var protectedValue = oldProvider.CreateProtector("migration-test").Protect("fixture");
+            Directory.CreateDirectory(keys);
+            foreach (var file in original.GetFiles("key-*.xml"))
+            {
+                file.CopyTo(Path.Combine(keys, file.Name));
+            }
+
+            using var provider = services.BuildServiceProvider();
+            var protector = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector("migration-test");
+            Assert.AreEqual("fixture", protector.Unprotect(protectedValue));
+            Assert.AreEqual("after", oldProvider.CreateProtector("migration-test").Unprotect(protector.Protect("after")));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
     private WebApplication BuildApplication(string lifetime = "24")
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -133,16 +231,17 @@ public sealed class DeploymentStartupTests
               "db_hostname": "db.test",
               "db_name": "registration",
               "Clc": { "Database": { "Hostname": "membership.test" }, "ApplicationName": "Test" },
-              "Papi": { "Hostname": "https://papi.test" },
+              "Papi": { "Hostname": "https://papi.test", "AccessId": "fixture", "AccessKey": "dummy" },
               "SettingsAdministration": { "RequiredRole": "ManageTest", "PreviewLinkLifetimeHours": {{lifetime}} },
               "CorsAllowedOrigins": ["https://library.test"],
               "AzureAd": { "Instance": "https://login.test/", "TenantId": "organizations", "ClientId": "test-application" }
             }
             """);
-        var snapshot = ClcConfigurationReader.LoadFromFile("clc-patron-registration", file.FilePath);
+        var snapshot = ClcConfigurationReader.LoadFromFile("patron-registration", file.FilePath);
         builder.Configuration["db_hostname"] = "ignored.test";
         builder.Configuration.AddClcConfigurationForTesting(snapshot.AsEnumerable().ToDictionary());
-        Program.ConfigureServices(builder);
+        // Exercise ValidateOnStart independently of the command-line preflight.
+        Program.ConfigureServices(builder, builder.Configuration.Get<RegistrationConfiguration>());
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.AddHttpsRedirection(options => options.HttpsPort = 443);
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>

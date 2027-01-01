@@ -2,9 +2,7 @@ using Clc.PatronRegistration.Administration;
 using Clc.PatronRegistration.Configuration;
 using Clc.Polaris.Api;
 using Moq;
-using NLog;
-using NLog.Config;
-using NLog.Targets;
+using Microsoft.Extensions.Logging;
 
 namespace Clc.PatronRegistration.Tests;
 
@@ -147,12 +145,7 @@ public class AddToRecordSetSettingsTests
         IdentifierSettingState state,
         int? parsedValue)
     {
-        const string recognizableMalformedValue = "recognizable-malformed-id";
-        var previousConfiguration = LogManager.Configuration;
-        var target = new MemoryTarget { Layout = "${message}" };
-        LogManager.Configuration = new LoggingConfiguration();
-        LogManager.Configuration.AddRule(LogLevel.Error, LogLevel.Fatal, target);
-        LogManager.ReconfigExistingLoggers();
+        var logger = new Mock<ILogger<Registration>>();
         var settings = new Mock<ISettingProvider>();
         settings.SetupGet(provider => provider.AddToRecordSetId).Returns(parsedValue);
         settings.As<IIdentifierSettingStateProvider>()
@@ -160,22 +153,15 @@ public class AddToRecordSetSettingsTests
             .Returns(new IdentifierSettingResult(state, parsedValue));
         var papi = new Mock<IPapiClient>();
 
-        try
-        {
-            new Registration(settings.Object).AddToRecordSet(papi.Object, 123);
+        new Registration(settings.Object, logger.Object).AddToRecordSet(papi.Object, 123);
 
-            papi.Verify(client => client.RecordSetContentAdd(
-                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()), Times.Never);
-            Assert.IsTrue(target.Logs.Any(message =>
-                message.Contains("add_to_record_set_id", StringComparison.Ordinal) &&
-                message.Contains(state.ToString(), StringComparison.Ordinal)));
-            Assert.IsFalse(target.Logs.Any(message => message.Contains(recognizableMalformedValue, StringComparison.Ordinal)));
-        }
-        finally
-        {
-            LogManager.Configuration = previousConfiguration;
-            LogManager.ReconfigExistingLoggers();
-        }
+        papi.Verify(client => client.RecordSetContentAdd(
+            It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()), Times.Never);
+        var messages = logger.Invocations.Where(call => call.Method.Name == "Log").ToList();
+        Assert.AreEqual(1, messages.Count);
+        Assert.AreEqual(LogLevel.Error, messages[0].Arguments[0]);
+        Assert.AreEqual($"Skipping invalid registration setting add_to_record_set_id ({state}).", messages[0].Arguments[2].ToString());
+        Assert.IsNull(messages[0].Arguments[3]);
     }
 
     [TestMethod]

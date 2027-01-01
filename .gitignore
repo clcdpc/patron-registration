@@ -403,3 +403,8 @@ FodyWeavers.xsd
 #Config
 [Cc]onfig
 **/wwwroot/custom/image/*
+application.json
+appsettings*.json
+settings*.json
+[Kk]eys/
+[Ll]ogs/
