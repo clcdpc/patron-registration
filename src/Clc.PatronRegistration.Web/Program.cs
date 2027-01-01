@@ -1,5 +1,6 @@
 using Clc.Configuration;
 using Clc.Deployment.AspNetCore;
+using Clc.Logging;
 using Clc.Melissa;
 using Clc.PatronRegistration.Configuration;
 using Clc.PatronRegistration.Data;
@@ -19,38 +20,131 @@ namespace Clc.PatronRegistration.Web
 {
     public class Program
     {
-        public static void Main(string[] args)
-        {
-            var builder = WebApplication.CreateBuilder(args);
-
-            const string applicationDirectory = "clc-patron-registration";
-            builder.AddClcConfiguration(applicationDirectory);
-
-            if (OperatingSystem.IsWindows())
-            {
-                var keys = new DirectoryInfo(Path.Combine(builder.GetClcApplicationPaths().ApplicationDataDirectory, "Keys"));
-                builder.Services.AddDataProtection().SetApplicationName(applicationDirectory).PersistKeysToFileSystem(keys).ProtectKeysWithDpapi(protectToLocalMachine: true);
-            }
-
-            ConfigureServices(builder);
-            var app = builder.Build();
-            ConfigureApplication(app);
-            app.Run();
-        }
-
+        private static readonly ClcApplication Application = ClcApplication.Standard("patron-registration");
         private const string MyAllowSpecificOrigins = "_myAllowSpecificOrigins";
 
-        internal static void ConfigureServices(WebApplicationBuilder builder)
+        public static int Main(string[] args)
+        {
+            if (ClcConfigurationCommandLine.TryHandle(args, Application, out var exitCode) ||
+                ClcDeploymentValidator.TryRun(args, ValidateDeployment, Console.Out, out exitCode))
+            {
+                return exitCode;
+            }
+
+            try
+            {
+                var builder = WebApplication.CreateBuilder(args);
+                builder.AddClcConfiguration(Application);
+                var paths = builder.GetClcApplicationPaths();
+                if (ReadSettings(builder.Configuration, out var config) is { } diagnostic)
+                {
+                    Console.Error.WriteLine($"{diagnostic}. Check '{paths.ConfigurationFilePath}'.");
+                    return 1;
+                }
+
+                builder.Logging.ClearProviders();
+                builder.AddClcLogging(ConfigureLogging);
+
+                ConfigureDataProtection(builder.Services, paths.KeysDirectory);
+                ConfigureServices(builder, config!);
+                using var app = builder.Build();
+                ConfigureApplication(app);
+                app.Run();
+                return 0;
+            }
+            catch (ClcConfigurationException error)
+            {
+                Console.Error.WriteLine(error.Message);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine($"Registration stopped ({error.GetType().Name}). Check application.json, logging, key access and organization/settings cache dependencies.");
+            }
+
+            return 1;
+        }
+
+        private static string? ValidateDeployment(DeploymentValidationRequest request)
+        {
+            try
+            {
+                var paths = ClcApplicationPaths.Resolve(Application);
+                if (!string.Equals(request.ConfigurationPath, paths.ConfigurationFilePath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                {
+                    return "Configuration.PathMismatch";
+                }
+
+                return ReadSettings(ClcConfigurationReader.LoadFromFile(Application.Id, request.ConfigurationPath), out _);
+            }
+            catch (ClcConfigurationException error)
+            {
+                return $"Configuration.{error.Reason}";
+            }
+        }
+
+        internal static string? ReadSettings(IConfiguration configuration, out IRegistrationConfiguration? config)
+        {
+            config = null;
+            if (configuration.AsEnumerable().Any(pair => pair.Value?.Contains("REPLACE_ME") == true))
+            {
+                return "Configuration.UnreplacedPlaceholder";
+            }
+
+            foreach (var key in new[] { "db_hostname", "db_name", "Clc:Database:Hostname", "Clc:ApplicationName", "AzureAd:ClientId", "Papi:Hostname", "Papi:AccessId", "Papi:AccessKey" })
+            {
+                if (string.IsNullOrWhiteSpace(configuration[key]))
+                {
+                    return key.Replace(':', '.') + ".Required";
+                }
+            }
+
+            try
+            {
+                var admin = configuration.GetSection(SettingsAdministrationOptions.SectionName).Get<SettingsAdministrationOptions>();
+                if (admin is not null && !SettingsAdministrationOptions.IsValidPreviewLinkLifetime(admin.PreviewLinkLifetimeHours))
+                {
+                    return "SettingsAdministration.InvalidPreviewLifetime";
+                }
+
+                config = configuration.Get<RegistrationConfiguration>();
+                return config is null ? "Registration.MissingSettings" : null;
+            }
+            catch (InvalidOperationException)
+            {
+                return "Registration.InvalidSettings";
+            }
+        }
+
+        internal static void ConfigureDataProtection(IServiceCollection services, string keysDirectory)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                services.AddDataProtection().SetApplicationName("clc-patron-registration")
+                    .PersistKeysToFileSystem(new DirectoryInfo(keysDirectory)).ProtectKeysWithDpapi(protectToLocalMachine: true);
+            }
+        }
+
+        internal static void ConfigureLogging(ClcLoggingOptions options)
+        {
+            options.LogLevels.TryAdd("Clc.PatronRegistration.Registration", LogLevel.Trace);
+            // Only application diagnostics carry reviewed messages. Never render request paths, provider payloads or exception text.
+            options.Layout = NLog.Layouts.Layout.FromMethod(entry =>
+            {
+                entry.Properties.TryGetValue("EventId", out var eventId);
+                var message = entry.LoggerName.StartsWith("Clc.PatronRegistration.", StringComparison.Ordinal) ? entry.FormattedMessage : $"Event {eventId}";
+                return $"{entry.TimeStamp:yyyy-MM-dd HH:mm:ss.ffff}|{entry.Level.Name.ToUpperInvariant()}|{entry.LoggerName}|{message}|{entry.Exception?.GetType().Name}";
+            });
+        }
+
+        internal static void ConfigureServices(WebApplicationBuilder builder, IRegistrationConfiguration config)
         {
             builder.Services.AddClcDeployment();
 
-            // Preserve the framework log threshold when replacing appsettings with the external snapshot.
             if (builder.Configuration["Logging:LogLevel:Microsoft.AspNetCore"] is null)
             {
                 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
             }
 
-            IRegistrationConfiguration config = builder.Configuration.Get<RegistrationConfiguration>()!;
             builder.Services.AddSingleton(config);
 
             builder.Services.AddControllersWithViews();

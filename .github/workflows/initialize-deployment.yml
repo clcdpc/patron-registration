@@ -8,11 +8,11 @@ on:
         type: choice
         options: [DEV, Production]
       operation:
-        description: Host operation
+        description: Host operation (ConfigureHttps completes HTTP and SNI HTTPS before first deployment)
         required: true
         type: choice
         default: Preview
-        options: [Preview, Initialize, Validate]
+        options: [Preview, Initialize, ConfigureHttps, Validate]
       adopt-existing:
         description: Adopt an existing dedicated host during Preview or Initialize
         type: boolean
@@ -24,13 +24,13 @@ on:
         description: Optional IIS pool name override
         type: string
       https-bindings:
-        description: Optional HTTPS binding JSON array override for fresh commissioning
+        description: Optional explicit HTTPS array for fresh commissioning without CLC_HOSTNAME
         type: string
 permissions:
   contents: read
 jobs:
   commission:
-    uses: clcdpc/clc-deployment/.github/workflows/application-initialize.yml@a981e65ca4c9791a372d33523b3138974541c8f6
+    uses: clcdpc/clc-deployment/.github/workflows/application-initialize.yml@92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
     with:
       target: ${{ inputs.target }}
       operation: ${{ inputs.operation }}

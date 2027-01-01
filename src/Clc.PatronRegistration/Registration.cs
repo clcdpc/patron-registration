@@ -12,7 +12,8 @@ using Clc.Polaris.Api;
 using Clc.Polaris.Api.Models;
 using Clc.PatronRegistration.Data;
 using Clc.PatronRegistration.Web.Models;
-using NLog;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 using Clc.PatronRegistration.Validators;
@@ -30,7 +31,7 @@ namespace Clc.PatronRegistration
         public const string RegistrationUnavailableMessage = "Registration is currently unavailable. Please try again later or contact the library.";
 
         [JsonIgnore]
-        private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
+        private readonly ILogger<Registration> logger;
 
         public int PatronBranchID { get; set; }
         public string NameFirst { get; set; } = string.Empty;
@@ -102,13 +103,18 @@ namespace Clc.PatronRegistration
         public PatronRegistrationParams ConvertToPatronRegistrationParams() => JsonConvert.DeserializeObject<PatronRegistrationParams>(JsonConvert.SerializeObject(this))!;
 
 
-        public Registration() : this(new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ISettingProvider>())
+        public Registration() : this(new HttpContextAccessor().HttpContext!.RequestServices)
         {
-
         }
-        public Registration(ISettingProvider settings)
+
+        private Registration(IServiceProvider services) : this(services.GetRequiredService<ISettingProvider>(), services.GetService<ILogger<Registration>>())
+        {
+        }
+
+        public Registration(ISettingProvider settings, ILogger<Registration>? logger = null)
         {
             Settings = settings;
+            this.logger = logger ?? NullLogger<Registration>.Instance;
         }
 
 
@@ -250,7 +256,7 @@ namespace Clc.PatronRegistration
                 return new RegistrationAttempt { Status = RegistrationStatus.Error, Errors = ModelErrors };
             }
 
-            logger.Trace("Submitting validated patron registration for branch {0}.", PatronBranchID);
+            logger.LogTrace("Submitting validated patron registration for branch {BranchId}.", PatronBranchID);
             var registrationParams = ConvertToPatronRegistrationParams();
             if (!HandleExpirationDate(registrationParams))
             {
@@ -263,7 +269,7 @@ namespace Clc.PatronRegistration
             }
 
             var papiResponse = papi.PatronRegistrationCreate(registrationParams);
-            logger.Trace("Patron registration create returned PAPI error code {0}.",
+            logger.LogTrace("Patron registration create returned PAPI error code {ErrorCode}.",
                 papiResponse?.Data?.PAPIErrorCode);
 
             if (!BypassPapiDupeCheck(registrationParams, papiResponse, papi, out papiResponse))
@@ -450,7 +456,7 @@ namespace Clc.PatronRegistration
             {
                 return true;
             }
-            logger.Error($"Invalid registration setting registration_logon_user_id ({result.State}).");
+            logger.LogError("Invalid registration setting registration_logon_user_id ({State}).", result.State);
             ModelErrors.Add(new("", "Registration configuration is incomplete. Please contact the library."));
             return false;
         }
@@ -470,7 +476,7 @@ namespace Clc.PatronRegistration
             var result = IdentifierState(settingKey, fallbackValue);
             if (result.IsInvalid)
             {
-                logger.Error($"Skipping invalid registration setting {settingKey} ({result.State}).");
+                logger.LogError("Skipping invalid registration setting {SettingKey} ({State}).", settingKey, result.State);
             }
             return result.IsPositive ? result.Value : null;
         }
@@ -490,7 +496,7 @@ namespace Clc.PatronRegistration
 
             if (expirationYears.State == BoundedIntegerSettingState.Invalid)
             {
-                logger.Error("Registration expiration_date_years is outside the supported range.");
+                logger.LogError("Registration expiration_date_years is outside the supported range.");
                 ModelErrors.Add(new("", "Registration expiration configuration is invalid."));
                 return false;
             }
@@ -502,7 +508,7 @@ namespace Clc.PatronRegistration
                 if (years < 0 || years > SettingDefinition.MaximumExpirationDateYears ||
                     now.Year > DateTime.MaxValue.Year - years)
                 {
-                    logger.Error("Registration expiration_date_years is outside the supported range.");
+                    logger.LogError("Registration expiration_date_years is outside the supported range.");
                     ModelErrors.Add(new("", "Registration expiration configuration is invalid."));
                     return false;
                 }
@@ -665,7 +671,7 @@ namespace Clc.PatronRegistration
 
                     if (_papiResponse.Data?.PAPIErrorCode == -3528)
                     {
-                        logger.Info("A duplicate patron registration could not be bypassed.");
+                        logger.LogInformation("A duplicate patron registration could not be bypassed.");
 
                         return false;
                     }
@@ -685,7 +691,7 @@ namespace Clc.PatronRegistration
                 ZipMismatchRetry = true;
                 return new RegistrationAttempt { Status = RegistrationStatus.ZipMismatchRetry };
             }
-            logger.Error("Patron registration create returned PAPI error code {0}.",
+            logger.LogError("Patron registration create returned PAPI error code {ErrorCode}.",
                 papiResponse?.Data?.PAPIErrorCode);
 
             return new RegistrationAttempt { Status = RegistrationStatus.Error, Message = $"An error occurred during your registration. If this problem persists, please contact the library.\r\n\r\nError Code: {papiResponse?.Data?.PAPIErrorCode}\r\nError Message:{papiResponse?.Data?.ErrorMessage}" };
@@ -769,7 +775,7 @@ namespace Clc.PatronRegistration
             }
             else if (AddToMailingList && patronId <= 0)
             {
-                logger.Error("Skipping mailing-list record-set update because a required identifier is invalid.");
+                logger.LogError("Skipping mailing-list record-set update because a required identifier is invalid.");
             }
         }
 
@@ -782,7 +788,7 @@ namespace Clc.PatronRegistration
             }
             else if (patronId <= 0)
             {
-                logger.Error("Skipping configured record-set update because a required identifier is invalid.");
+                logger.LogError("Skipping configured record-set update because a required identifier is invalid.");
             }
         }
 
@@ -841,7 +847,7 @@ namespace Clc.PatronRegistration
             {
                 if (patronId < 0 || recordSetId < 0)
                 {
-                    logger.Error("Skipping address-validation record-set update because a required identifier is invalid.");
+                    logger.LogError("Skipping address-validation record-set update because a required identifier is invalid.");
                 }
                 return;
             }
@@ -849,7 +855,7 @@ namespace Clc.PatronRegistration
             var response = papi.RecordSetContentAdd(recordSetId, patronId);
             if (response.Data.PAPIErrorCode < 0)
             {
-                logger.Error("A post-registration record-set update returned PAPI error code {0}.",
+                logger.LogError("A post-registration record-set update returned PAPI error code {ErrorCode}.",
                     response.Data.PAPIErrorCode);
             }
         }

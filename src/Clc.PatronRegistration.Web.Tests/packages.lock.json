@@ -110,8 +110,8 @@
       },
       "Clc.Configuration": {
         "type": "Transitive",
-        "resolved": "0.1.0-beta.7",
-        "contentHash": "cqcUC/m07LavQaamDxlTFtcYmlwNJbmwnykxE3qriY3d20cmggAAIj9S8cdyieDFOzT93KUmo5FIWMjEBOJ14A==",
+        "resolved": "0.1.0-beta.8",
+        "contentHash": "+fgNolxEByZBIn6SzDdCxS9ukkOAx1xH8i0uG55N04bvRER4ypL5URnUPVgjMX8ClleZ1S9NDweqwsha3vb2/g==",
         "dependencies": {
           "Microsoft.Extensions.Configuration.Json": "10.0.0",
           "Microsoft.Extensions.Hosting.Abstractions": "10.0.0",
@@ -120,8 +120,21 @@
       },
       "Clc.Deployment.AspNetCore": {
         "type": "Transitive",
-        "resolved": "0.1.0-beta.23",
-        "contentHash": "UEft+IDMIrpzrQBbyFwknBKHd2xaxCAkJmJS8sAF3ydUkljZ30BKn8hrE/EJJQeJJ/FaisbAIQX5GQhm9jMPJA=="
+        "resolved": "0.1.0-beta.25",
+        "contentHash": "n9TleVbu0exwwUeMDT233uQAuUOsFiP+/76eWSbxg+/zFei5A7HXk+VMr9DLmHFKiYvfr4PMfmahKg7ej7figA=="
+      },
+      "Clc.Logging": {
+        "type": "Transitive",
+        "resolved": "0.3.0-beta.2",
+        "contentHash": "C89mnKJhPIKYmXPYTWBvHAH0mgZsOu8TOJTCBWuFfeFa3zCYS0ZGTjfo2+mQF8VzGmtZ4Boi4wJE4pTFaEiz/A==",
+        "dependencies": {
+          "Clc.Configuration": "0.1.0-beta.5",
+          "Microsoft.Extensions.Hosting.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Configuration": "10.0.0",
+          "NLog": "6.2.2",
+          "NLog.Extensions.Logging": "6.3.0"
+        }
       },
       "Clc.Melissa.Api": {
         "type": "Transitive",
@@ -388,6 +401,21 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.13"
         }
       },
+      "Microsoft.Extensions.Logging.Configuration": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "j8zcwhS6bYB6FEfaY3nYSgHdpiL2T+/V3xjpHtslVAegyI1JUbB9yAt/BFdvZdsNbY0Udm4xFtvfT/hUwcOOOg==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.0",
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Configuration.Binder": "10.0.0",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Options": "10.0.0",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "10.0.0"
+        }
+      },
       "Microsoft.Extensions.Options": {
         "type": "Transitive",
         "resolved": "10.0.13",
@@ -614,8 +642,18 @@
       },
       "NLog": {
         "type": "Transitive",
-        "resolved": "5.3.2",
-        "contentHash": "cQRQZuDMjSyMe9EQBnI9v55YAMMz8GAfFd6fFJ6tc/kXnG7Hze8p1I8MgvWSBG6E36wA8vSxRrlm8uSIG+SENg=="
+        "resolved": "6.2.2",
+        "contentHash": "Hoxigm/d7wY/+y4y2ILF2ERSojhxgLd8ASBZQbrnm52jB5NHkF4AWW5tZzMxJ/HTOp0bLwClGOokrA31iSXuMA=="
+      },
+      "NLog.Extensions.Logging": {
+        "type": "Transitive",
+        "resolved": "6.3.0",
+        "contentHash": "ZTgiFC5LrNp32CrgqfOf2CIQmfIVEh2/E2IknNu1c/AofW/Gi7J+rEpIa7yAJoH+BTb1RX13D3XZ4HB0LKzT5A==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "NLog": "6.2.2"
+        }
       },
       "NuGet.Frameworks": {
         "type": "Transitive",
@@ -719,15 +757,15 @@
           "Dapper": "[2.0.123, )",
           "HtmlSanitizer": "[9.2.995, )",
           "Microsoft.Data.SqlClient": "[5.2.0-preview1.23109.1, )",
-          "NLog": "[5.3.2, )",
           "Newtonsoft.Json": "[13.0.3, )"
         }
       },
       "clc.patronregistration.web": {
         "type": "Project",
         "dependencies": {
-          "Clc.Configuration": "[0.1.0-beta.7, 0.1.0-beta.7]",
-          "Clc.Deployment.AspNetCore": "[0.1.0-beta.23, 0.1.0-beta.23]",
+          "Clc.Configuration": "[0.1.0-beta.8, 0.1.0-beta.8]",
+          "Clc.Deployment.AspNetCore": "[0.1.0-beta.25, 0.1.0-beta.25]",
+          "Clc.Logging": "[0.3.0-beta.2, 0.3.0-beta.2]",
           "Clc.Melissa.Api": "[1.0.3, )",
           "Clc.PatronRegistration": "[1.0.0, )",
           "Clc.Polaris.Api": "[3.1.0-alpha, )",
@@ -737,7 +775,7 @@
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.15, )",
           "Microsoft.Data.SqlClient": "[5.2.0-preview1.23109.1, )",
           "Microsoft.Identity.Web": "[4.18.0, )",
-          "NLog": "[5.3.2, )",
+          "NLog": "[6.2.2, )",
           "Newtonsoft.Json": "[13.0.3, )",
           "SixLabors.ImageSharp": "[3.1.11, )"
         }

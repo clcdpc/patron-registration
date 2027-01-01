@@ -19,7 +19,6 @@ using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
-using NLog;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using static Dapper.SqlMapper;
@@ -35,8 +34,6 @@ namespace Clc.PatronRegistration.Web.Controllers
         IObjectModelValidator objectModelValidator,
         IRegistrationScopeResolver registrationScopeResolver) : Controller
     {
-        private static readonly NLog.ILogger logger = LogManager.GetCurrentClassLogger();
-
         public IActionResult Create(
             int? orgId,
             bool forceDl = false,
@@ -319,8 +316,6 @@ namespace Clc.PatronRegistration.Web.Controllers
             {
                 return Json("");
             }
-
-            logger.Trace(dlinfo);
 
             var format = DriversLicenseFormatSettingParser.Parse(ResolveEndpointSettings(patronBranchId).DriversLicenseFormat);
             if (format.State == DriversLicenseFormatSettingState.Invalid)

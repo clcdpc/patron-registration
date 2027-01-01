@@ -4,15 +4,26 @@
     "net10.0": {
       "Clc.Configuration": {
         "type": "Direct",
-        "requested": "[0.1.0-beta.7, 0.1.0-beta.7]",
-        "resolved": "0.1.0-beta.7",
-        "contentHash": "cqcUC/m07LavQaamDxlTFtcYmlwNJbmwnykxE3qriY3d20cmggAAIj9S8cdyieDFOzT93KUmo5FIWMjEBOJ14A=="
+        "requested": "[0.1.0-beta.8, 0.1.0-beta.8]",
+        "resolved": "0.1.0-beta.8",
+        "contentHash": "+fgNolxEByZBIn6SzDdCxS9ukkOAx1xH8i0uG55N04bvRER4ypL5URnUPVgjMX8ClleZ1S9NDweqwsha3vb2/g=="
       },
       "Clc.Deployment.AspNetCore": {
         "type": "Direct",
-        "requested": "[0.1.0-beta.23, 0.1.0-beta.23]",
-        "resolved": "0.1.0-beta.23",
-        "contentHash": "UEft+IDMIrpzrQBbyFwknBKHd2xaxCAkJmJS8sAF3ydUkljZ30BKn8hrE/EJJQeJJ/FaisbAIQX5GQhm9jMPJA=="
+        "requested": "[0.1.0-beta.25, 0.1.0-beta.25]",
+        "resolved": "0.1.0-beta.25",
+        "contentHash": "n9TleVbu0exwwUeMDT233uQAuUOsFiP+/76eWSbxg+/zFei5A7HXk+VMr9DLmHFKiYvfr4PMfmahKg7ej7figA=="
+      },
+      "Clc.Logging": {
+        "type": "Direct",
+        "requested": "[0.3.0-beta.2, 0.3.0-beta.2]",
+        "resolved": "0.3.0-beta.2",
+        "contentHash": "C89mnKJhPIKYmXPYTWBvHAH0mgZsOu8TOJTCBWuFfeFa3zCYS0ZGTjfo2+mQF8VzGmtZ4Boi4wJE4pTFaEiz/A==",
+        "dependencies": {
+          "Clc.Configuration": "0.1.0-beta.5",
+          "NLog": "6.2.2",
+          "NLog.Extensions.Logging": "6.3.0"
+        }
       },
       "Clc.Melissa.Api": {
         "type": "Direct",
@@ -104,9 +115,9 @@
       },
       "NLog": {
         "type": "Direct",
-        "requested": "[5.3.2, )",
-        "resolved": "5.3.2",
-        "contentHash": "cQRQZuDMjSyMe9EQBnI9v55YAMMz8GAfFd6fFJ6tc/kXnG7Hze8p1I8MgvWSBG6E36wA8vSxRrlm8uSIG+SENg=="
+        "requested": "[6.2.2, )",
+        "resolved": "6.2.2",
+        "contentHash": "Hoxigm/d7wY/+y4y2ILF2ERSojhxgLd8ASBZQbrnm52jB5NHkF4AWW5tZzMxJ/HTOp0bLwClGOokrA31iSXuMA=="
       },
       "SixLabors.ImageSharp": {
         "type": "Direct",
@@ -348,6 +359,14 @@
         "resolved": "6.0.0",
         "contentHash": "hqTM5628jSsQiv+HGpiq3WKBl2c8v1KZfby2J6Pr7pEPlK9waPdgEO6b8A/+/xn/yZ9ulv8HuqK71ONy2tg67A=="
       },
+      "NLog.Extensions.Logging": {
+        "type": "Transitive",
+        "resolved": "6.3.0",
+        "contentHash": "ZTgiFC5LrNp32CrgqfOf2CIQmfIVEh2/E2IknNu1c/AofW/Gi7J+rEpIa7yAJoH+BTb1RX13D3XZ4HB0LKzT5A==",
+        "dependencies": {
+          "NLog": "6.2.2"
+        }
+      },
       "System.ClientModel": {
         "type": "Transitive",
         "resolved": "1.8.0",
@@ -431,7 +450,6 @@
           "Dapper": "[2.0.123, )",
           "HtmlSanitizer": "[9.2.995, )",
           "Microsoft.Data.SqlClient": "[5.2.0-preview1.23109.1, )",
-          "NLog": "[5.3.2, )",
           "Newtonsoft.Json": "[13.0.3, )"
         }
       }

@@ -1,0 +1,48 @@
+{
+  "db_hostname": "REPLACE_ME",
+  "db_name": "REPLACE_ME",
+  "Clc": {
+    "Database": {
+      "Hostname": "REPLACE_ME"
+    },
+    "ApplicationName": "REPLACE_ME"
+  },
+  "AzureAd": {
+    "Instance": "https://login.microsoftonline.com/",
+    "TenantId": "REPLACE_ME",
+    "ClientId": "REPLACE_ME",
+    "ClientSecret": "REPLACE_ME",
+    "CallbackPath": "/signin-oidc"
+  },
+  "Papi": {
+    "Hostname": "https://REPLACE_ME.invalid",
+    "AccessId": "REPLACE_ME",
+    "AccessKey": "REPLACE_ME"
+  },
+  "ForceKioskModeLocally": false,
+  "CorsAllowedOrigins": [
+    "https://REPLACE_ME.invalid"
+  ],
+  "SettingsAdministration": {
+    "RequiredRole": "Clc.CardReg.ManageSettings",
+    "GlobalOrganizationId": -1,
+    "SystemOrganizationId": 1,
+    "GenerationCheckSeconds": 30,
+    "PreviewLinkLifetimeHours": 24,
+    "AssetOrphanGracePeriodHours": 48,
+    "AssetOrphanCleanupIntervalHours": 6,
+    "AssetOrphanCleanupBatchSize": 100
+  },
+  "AllowedHosts": "REPLACE_ME",
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning",
+      "Clc.PatronRegistration.Registration": "Trace"
+    },
+    "File": {
+      "Enabled": true,
+      "RetentionDays": 30
+    }
+  }
+}

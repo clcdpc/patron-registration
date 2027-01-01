@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           repository: clcdpc/clc-deployment
-          ref: a981e65ca4c9791a372d33523b3138974541c8f6
+          ref: 92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
           path: machinery
           persist-credentials: false
       - name: Require a new protected release tag supported by the toolkit
@@ -158,7 +158,7 @@ jobs:
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           repository: clcdpc/clc-deployment
-          ref: a981e65ca4c9791a372d33523b3138974541c8f6
+          ref: 92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
           path: machinery
           persist-credentials: false
       - name: Provision the pinned SDK and verification tools
@@ -215,7 +215,7 @@ jobs:
       contents: write
       actions: read
       id-token: write
-    uses: clcdpc/clc-deployment/.github/workflows/application-release.yml@a981e65ca4c9791a372d33523b3138974541c8f6
+    uses: clcdpc/clc-deployment/.github/workflows/application-release.yml@92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
     with:
       reference: ${{ github.ref_name }}
       source-commit: ${{ github.sha }}
