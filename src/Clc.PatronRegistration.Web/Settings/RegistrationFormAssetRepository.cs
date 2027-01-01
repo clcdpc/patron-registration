@@ -5,8 +5,7 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Clc.PatronRegistration.Administration;
 using Clc.PatronRegistration.Configuration;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
+using SkiaSharp;
 
 namespace Clc.PatronRegistration.Web.Settings;
 
@@ -79,28 +78,30 @@ public static class RegistrationFormAssetUploadValidation
                     return false;
             }
 
-            // The format-level detector has ruled out animation without allocating
-            // any pixel buffers. Identify only the single static frame's dimensions
-            // before allowing the full decoder to run.
-            var information = Image.Identify(new DecoderOptions { MaxFrames = 1 }, content);
-            if (information is null || information.Width <= 0 || information.Height <= 0)
+            // Inspect the header before allocating any decoded pixels.
+            using var data = SKData.CreateCopy(content);
+            using var codec = SKCodec.Create(data);
+            if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0)
             {
                 error = "The uploaded file is not a complete, valid image.";
                 return false;
             }
-            if ((long)information.Width * information.Height > MaximumDecodedPixelCount)
+            if ((long)codec.Info.Width * codec.Info.Height > MaximumDecodedPixelCount)
             {
                 error = "The uploaded image dimensions exceed the safe pixel limit.";
                 return false;
             }
 
-            // The identification pass has established that this is a single-frame
-            // image within the pixel budget. Decode it fully so truncated or
-            // malformed image data is still rejected before storage.
-            using var image = Image.Load(new DecoderOptions { SkipMetadata = true }, content);
+            // A partial decode may still yield displayable pixels. Require a complete frame.
+            var info = new SKImageInfo(codec.Info.Width, codec.Info.Height);
+            using var image = new SKBitmap(info);
+            if (codec.GetPixels(info, image.GetPixels()) != SKCodecResult.Success)
+            {
+                error = "The uploaded file is not a complete, valid image.";
+                return false;
+            }
         }
-        catch (Exception exception) when (exception is ImageFormatException or InvalidImageContentException
-            or UnknownImageFormatException or NotSupportedException or ArgumentException or OverflowException)
+        catch (Exception exception) when (exception is ArgumentException or OverflowException)
         {
             error = "The uploaded file is not a complete, valid image.";
             return false;
@@ -160,7 +161,7 @@ public static class RegistrationFormAssetUploadValidation
             if (chunkType.SequenceEqual("VP8X"u8))
             {
                 // VP8X has a fixed ten-byte payload. Do not trust an oversized
-                // declaration to skip physical chunks that ImageSharp will scan.
+                // declaration to skip physical animation chunks.
                 if (chunkSize != 10)
                 {
                     return AnimationDetection.Invalid;

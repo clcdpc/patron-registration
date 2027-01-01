@@ -1,9 +1,5 @@
 using System.Buffers.Binary;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 
 namespace Clc.PatronRegistration.Tests;
 
@@ -11,39 +7,25 @@ internal static class TestImageData
 {
     public static byte[] Create(string contentType)
     {
-        using var image = new Image<Rgba32>(1, 1);
-        image[0, 0] = new Rgba32(0x33, 0x66, 0x99, 0xff);
-        using var stream = new MemoryStream();
-        switch (contentType)
+        var format = contentType switch
         {
-            case "image/png":
-                image.SaveAsPng(stream);
-                break;
-            case "image/jpeg":
-                image.SaveAsJpeg(stream, new JpegEncoder { Quality = 90 });
-                break;
-            case "image/webp":
-                image.SaveAsWebp(stream, new WebpEncoder { Quality = 90 });
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(contentType));
-        }
-        return stream.ToArray();
+            "image/png" => SKEncodedImageFormat.Png,
+            "image/jpeg" => SKEncodedImageFormat.Jpeg,
+            "image/webp" => SKEncodedImageFormat.Webp,
+            _ => throw new ArgumentOutOfRangeException(nameof(contentType))
+        };
+        using var image = new SKBitmap(1, 1);
+        image.Erase(new SKColor(0x33, 0x66, 0x99));
+        using var encoded = image.Encode(format, 90);
+        return encoded.ToArray();
     }
 
-    public static byte[] CreateAnimatedWebp()
-    {
-        using var image = new Image<Rgba32>(1, 1);
-        image[0, 0] = new Rgba32(0x33, 0x66, 0x99, 0xff);
-        image.Metadata.GetWebpMetadata().RepeatCount = 0;
-        image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 100;
-        var secondFrame = image.Frames.AddFrame(image.Frames.RootFrame);
-        secondFrame[0, 0] = new Rgba32(0xcc, 0x66, 0x33, 0xff);
-        secondFrame.Metadata.GetWebpMetadata().FrameDelay = 100;
-        using var stream = new MemoryStream();
-        image.SaveAsWebp(stream, new WebpEncoder { Quality = 90 });
-        return stream.ToArray();
-    }
+    // Two distinct 1x1 frames from the original WEBP fixture, independent of the decoder.
+    public static byte[] CreateAnimatedWebp() => Convert.FromBase64String(
+        "UklGRtgAAABXRUJQVlA4WAoAAAACAAAAAAAAAAAAQU5JTQYAAAAAAAAAAABBTk1GUAAAAAAAAAAAAAAAAAAAAGQAAABWUDgg" +
+        "OAAAADADAJ0BKgEAAQAuJRKJRKGhoaGBgCRLQATpdAPwA/AAB5AA/vWJH/7B0wZc/xXv/U4MHPn4/wAAQU5NRlQAAAAAAAAA" +
+        "AAAAAAAAAABkAAAAVlA4IDwAAAAQAwCdASoBAAEALiUSiUShoaGhgYAkS0AE6XQD8AAKQgAA/pcX/3eb9p69p6/qZ//ID/kB" +
+        "/yA//jyAAAA=");
 
     public static byte[] CreateAnimatedWebpWithCanvas(int width, int height)
     {
@@ -70,9 +52,8 @@ internal static class TestImageData
         }
 
         // Keep the physical ANIM/ANMF chunks in place, but make the declared
-        // VP8X extent cover them. ImageSharp reads the fixed VP8X fields and
-        // still sees those physical chunks; the pre-decode scanner must reject
-        // the malformed extent instead of skipping them.
+        // VP8X extent cover them. The pre-decode scanner must reject that
+        // malformed extent instead of skipping the animation.
         content[vp8xOffset + 8] &= unchecked((byte)~0x02);
         var oversized = content.Length - vp8xOffset - 8;
         if ((oversized & 1) != 0)
@@ -102,19 +83,11 @@ internal static class TestImageData
         return result;
     }
 
-    public static byte[] CreateAnimatedPng()
-    {
-        using var image = new Image<Rgba32>(1, 1);
-        image[0, 0] = new Rgba32(0x33, 0x66, 0x99, 0xff);
-        image.Metadata.GetPngMetadata().RepeatCount = 0;
-        image.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay = new Rational(100U);
-        var secondFrame = image.Frames.AddFrame(image.Frames.RootFrame);
-        secondFrame[0, 0] = new Rgba32(0xcc, 0x66, 0x33, 0xff);
-        secondFrame.Metadata.GetPngMetadata().FrameDelay = new Rational(100U);
-        using var stream = new MemoryStream();
-        image.SaveAsPng(stream);
-        return stream.ToArray();
-    }
+    // Two distinct 1x1 frames from the original PNG fixture, independent of the decoder.
+    public static byte[] CreateAnimatedPng() => Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAACGFjVEwAAAACAAAAAPON" +
+        "k3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAGQAAQAAB/gnDAAAAA1JREFUeJxjMU6b+R8ABEgCNu5pNPMAAAAaZmNU" +
+        "TAAAAAEAAAABAAAAAQAAAAAAAAAAAGQAAQAAnIvN2AAAABFmZEFUAAAAAnicYzmTZvwfAAXgAmmpr3X0AAAAAElFTkSuQmCC");
 
     public static byte[] CreatePngWithDimensions(int width, int height)
     {
