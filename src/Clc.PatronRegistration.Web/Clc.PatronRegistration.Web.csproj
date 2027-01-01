@@ -37,4 +37,11 @@
     <ProjectReference Include="..\Clc.PatronRegistration\Clc.PatronRegistration.csproj" />
   </ItemGroup>
 
+
+  <!-- Keep the 101 MB native debug symbols in the NuGet package, outside the IIS release. -->
+  <Target Name="ExcludeSkiaSharpNativeSymbols" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'libSkiaSharp.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>
