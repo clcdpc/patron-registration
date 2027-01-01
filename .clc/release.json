@@ -7,7 +7,7 @@
   "project": "src/Clc.PatronRegistration.Web/Clc.PatronRegistration.Web.csproj",
   "testProject": "src/Clc.PatronRegistration.Web.Tests/Clc.PatronRegistration.Tests.csproj",
   "orchestration": {
-    "sharedRevision": "92f4c59ec5a749cfe24cc56b8f05e00ed22530b0"
+    "sharedRevision": "ca6497abc793202513bf2df95e7b8b0b331ebaa1"
   },
   "producer": {
     "workflowPath": ".github/workflows/release-validation.yml",

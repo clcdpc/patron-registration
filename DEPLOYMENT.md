@@ -1,7 +1,8 @@
 # Managed IIS deployment
 
 [Contract 4](.clc/release.json) uses Clc.Deployment.AspNetCore `[0.1.0-beta.25]`
-and [the matching toolkit](https://github.com/clcdpc/clc-deployment/tree/92f4c59ec5a749cfe24cc56b8f05e00ed22530b0).
+and [toolkit beta.27](https://github.com/clcdpc/clc-deployment/tree/ca6497abc793202513bf2df95e7b8b0b331ebaa1).
+The toolkit supports this exact companion version without changing the dependency locks.
 The site, pool and application ID are `patron-registration`. Both dedicated sites run ASP.NET Core **Production**. DEV uses its own
 configuration, database, accounts and approved nonproduction providers.
 
@@ -27,7 +28,7 @@ configuration, database, accounts and approved nonproduction providers.
    the group by channel alone. Each server has one shared Windows x64 runner
    with default labels. Verify active actor restrictions across all workflows.
    Keep PR jobs on hosted runners and the live test runner outside both groups.
-   [GitHub prerequisites](https://github.com/clcdpc/clc-deployment/blob/92f4c59ec5a749cfe24cc56b8f05e00ed22530b0/docs/github-setup.md)
+   [GitHub prerequisites](https://github.com/clcdpc/clc-deployment/blob/ca6497abc793202513bf2df95e7b8b0b331ebaa1/docs/github-setup.md)
 3. Use Windows Server 2022 x64, Git, stable x64 PowerShell 7.6.6+ within 7.x,
    IIS and management tools, then the x64 .NET 10 Hosting Bundle with ANCM V2.
    Use a dedicated root application and dedicated pool. Keep the elevated
@@ -35,7 +36,7 @@ configuration, database, accounts and approved nonproduction providers.
 4. From protected `master` dispatch [Initialize Deployment Host](.github/workflows/initialize-deployment.yml).
    Preview the selected target and review paths, bindings and accounts. For
    fresh hosts use an unused namespace, site and pool, then Initialize.
-   For adoption follow the [pinned setup guide](https://github.com/clcdpc/clc-deployment/blob/92f4c59ec5a749cfe24cc56b8f05e00ed22530b0/docs/setup-guide.md#adopt-an-existing-host)
+   For adoption follow the [pinned setup guide](https://github.com/clcdpc/clc-deployment/blob/ca6497abc793202513bf2df95e7b8b0b331ebaa1/docs/setup-guide.md#adopt-an-existing-host)
    only with matching dedicated resources at the managed path and no existing
    records. Otherwise provision side by side. Preserve the old site and files.
    Reconcile partial initialization before retrying. Use Validate for existing
@@ -60,7 +61,7 @@ trees and other active paths. Back up IIS, permissions, all files, key rings,
 logs and SQL. Protect these copies and verify recovery. For confirmed
 initialization only, archive the old resources outside active paths after
 approval and recommission the site and pool. For useful deployment history,
-follow the [same-ID move](https://github.com/clcdpc/clc-deployment/blob/92f4c59ec5a749cfe24cc56b8f05e00ed22530b0/docs/programdata-migration.md)
+follow the [same-ID move](https://github.com/clcdpc/clc-deployment/blob/ca6497abc793202513bf2df95e7b8b0b331ebaa1/docs/programdata-migration.md)
 with an independent verified copy, Preview before Apply and the original
 receipts intact. Never run flat-layout binaries against the moved namespace.
 Use the move rollback only before new writes. Repair forward after that.
@@ -145,7 +146,7 @@ Only an authorized operator should push one new protected tag on an exact
 reviewed `master` commit. [Release validation](REGISTRATION_TESTING.md)
 includes the mutating DEVELOPMENT gate on **every** supported channel.
 The Windows producer then tests the compiled identity with synthetic services,
-verifies the locked publish with beta.25 and checks the final archive's
+verifies the locked publish with toolkit beta.27 and checks the final archive's
 application inventory against the verified bytes before upload.
 
 | Example tag | After immutable publication |
@@ -174,4 +175,4 @@ live submissions out of acceptance. Require DEV sign-off before stable tagging.
   and configuration before explicit `Restore-ClcIisDeployment` or authorized
   repair forward. A first-install restore leaves IIS stopped. Restore external
   configuration, keys and database separately from compatible backups under
-  change control. Follow the [recovery runbook](https://github.com/clcdpc/clc-deployment/blob/92f4c59ec5a749cfe24cc56b8f05e00ed22530b0/docs/deployment.md).
+  change control. Follow the [recovery runbook](https://github.com/clcdpc/clc-deployment/blob/ca6497abc793202513bf2df95e7b8b0b331ebaa1/docs/deployment.md).

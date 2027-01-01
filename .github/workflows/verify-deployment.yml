@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   integration:
-    uses: clcdpc/clc-deployment/.github/workflows/application-verify.yml@92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
+    uses: clcdpc/clc-deployment/.github/workflows/application-verify.yml@ca6497abc793202513bf2df95e7b8b0b331ebaa1
     with:
       full: ${{ github.event_name == 'workflow_dispatch' }}
 
@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           repository: clcdpc/clc-deployment
-          ref: 92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
+          ref: ca6497abc793202513bf2df95e7b8b0b331ebaa1
           path: machinery
           persist-credentials: false
       - name: Provision the pinned SDK and verification tools
