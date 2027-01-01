@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ClcApplicationId>patron-registration</ClcApplicationId>
     <ClcBindReleaseTarget>true</ClcBindReleaseTarget>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Config/**;config/**;Logs/**;Keys/**;wwwroot/custom/image/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Config/**;config/**;Logs/**;Keys/**;Deployment/**;Inbox/**;credentials*.json;secrets*.json;wwwroot/custom/image/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
