@@ -30,7 +30,7 @@ permissions:
   contents: read
 jobs:
   commission:
-    uses: clcdpc/clc-deployment/.github/workflows/application-initialize.yml@92f4c59ec5a749cfe24cc56b8f05e00ed22530b0
+    uses: clcdpc/clc-deployment/.github/workflows/application-initialize.yml@ca6497abc793202513bf2df95e7b8b0b331ebaa1
     with:
       target: ${{ inputs.target }}
       operation: ${{ inputs.operation }}
